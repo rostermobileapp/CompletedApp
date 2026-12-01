@@ -1,8 +1,7 @@
-import { and, asc, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   dailyTrivia,
-  triviaFallback,
   triviaGenerationAttempts,
 } from "@shared/schema";
 import {
@@ -16,6 +15,8 @@ import {
   TRIVIA_TIME_ZONE,
   type TriviaCategory,
 } from "@shared/trivia";
+import { assertTriviaNovelty, buildTriviaNoveltyPrompt, findQuestionRepeatReason, type TriviaFact } from "./triviaUniqueness";
+export { findQuestionRepeatReason } from "./triviaUniqueness";
 
 /**
  * Verified against Anthropic's official model catalogue:
@@ -141,29 +142,16 @@ export function judgeTriviaVerification(
   return { approved, notes };
 }
 
-function normalizedQuestionTokens(question: string): Set<string> {
-  return new Set(question.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean));
-}
+const noveltyVerdictSchema = z.object({
+  repeats_fact: z.boolean(),
+  confidence: z.enum(["high", "medium", "low"]),
+  matching_history_index: z.number().int().min(0).nullable(),
+  notes: z.string().min(1).max(2000),
+}).strict();
 
-/** Rejects exact repeats and very close question rewrites before blind review. */
-export function findQuestionRepeatReason(
-  question: string,
-  recentQuestions: readonly { question: string }[],
-): string | null {
-  const normalized = question.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
-  const tokens = normalizedQuestionTokens(question);
-  for (const previous of recentQuestions) {
-    const priorNormalized = previous.question.toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
-    if (normalized === priorNormalized) return "An exact duplicate of a recent question was generated.";
-    const priorTokens = normalizedQuestionTokens(previous.question);
-    const intersection = Array.from(tokens).filter((token) => priorTokens.has(token)).length;
-    const union = new Set(Array.from(tokens).concat(Array.from(priorTokens))).size;
-    if (union >= 5 && intersection / union >= 0.8) {
-      return "A near-duplicate of a recent question was generated.";
-    }
-  }
-  return null;
+export async function verifyTriviaNovelty(candidate: TriviaFact, history: readonly TriviaFact[]) {
+  await assertTriviaNovelty(candidate, history, (entry, batch) =>
+    callAnthropicJson(buildTriviaNoveltyPrompt(entry, batch), noveltyVerdictSchema));
 }
 
 export function decodeStrictJson<T>(content: string, schema: z.ZodType<T>): T {
@@ -342,6 +330,7 @@ The category MUST be exactly "${category}" (${categoryLabel}); special formats a
 ${formatInstruction}
 Rules:
 - Use only highly confident, widely documented facts; avoid obscure or disputed records and facts that change over time.
+- Test a genuinely new fact, never a rewording, inversion, or variation of any historical question. Changing choices, categories, or formats does not make a fact new.
 - There must be exactly one unambiguously correct choice. The three distractors must be plausible but clearly wrong.
 - Question must be under 200 characters; each of exactly four choices must be under 40 characters.
 - Explanation must be one or two concise sentences.
@@ -350,7 +339,7 @@ Rules:
 - Do not wrap the JSON in markdown.
 ${previousFailure ? `Previous attempt was rejected. Avoid this failure: ${previousFailure}` : ""}
 
-The following recent questions are provided only to prevent duplicate or near-duplicate content:
+The following complete publication history (including scheduled dates) is provided to prevent repeated facts:
 ${JSON.stringify(recentQuestions)}`;
 }
 
@@ -428,9 +417,28 @@ type DailyTriviaRow = typeof dailyTrivia.$inferSelect;
  * stores it. The unique date constraint and conflict handling make parallel
  * scheduled/manual runs safe.
  */
-export async function generateTriviaForDate(
+const generationInFlight = new Map<string, Promise<{ row: DailyTriviaRow; created: boolean; fallbackUsed: boolean }>>();
+
+export function generateTriviaForDate(
   targetDate: string,
   options: { allowFallback?: boolean } = {},
+): Promise<{ row: DailyTriviaRow; created: boolean; fallbackUsed: boolean }> {
+  // Coalesce simultaneous page loads in this process. Database publication
+  // locks remain authoritative across separate workers/processes.
+  const key = `${targetDate}:${options.allowFallback !== false}`;
+  const running = generationInFlight.get(key);
+  if (running) return running;
+  const task = generateTriviaForDateOnce(targetDate, options);
+  generationInFlight.set(key, task);
+  void task.finally(() => {
+    if (generationInFlight.get(key) === task) generationInFlight.delete(key);
+  }).catch(() => undefined);
+  return task;
+}
+
+async function generateTriviaForDateOnce(
+  targetDate: string,
+  options: { allowFallback?: boolean },
 ): Promise<{ row: DailyTriviaRow; created: boolean; fallbackUsed: boolean }> {
   if (!isTriviaDateKey(targetDate)) throw new Error(`Invalid trivia date: ${targetDate}`);
 
@@ -443,10 +451,11 @@ export async function generateTriviaForDate(
   const recentQuestions = await db.select({
     category: dailyTrivia.category,
     question: dailyTrivia.question,
+    choices: dailyTrivia.choices,
+    correct_index: dailyTrivia.correctIndex,
+    explanation: dailyTrivia.explanation,
   }).from(dailyTrivia)
-    .where(lt(dailyTrivia.date, targetDate))
-    .orderBy(desc(dailyTrivia.date))
-    .limit(60);
+    .orderBy(desc(dailyTrivia.date));
   const recent = recentQuestions;
 
   let previousFailure: string | undefined;
@@ -529,130 +538,13 @@ async function useFallbackQuestion(
   specialFormat: SpecialTriviaFormat | null,
 ): Promise<{ row: DailyTriviaRow; created: boolean; fallbackUsed: boolean }> {
   const { db } = await import("./db");
-  const category = categoryForTriviaDate(targetDate);
-  let published: DailyTriviaRow;
-  let fallbackPublished = false;
-  try {
-    published = await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`daily_trivia:${targetDate}`}))`);
-    const [alreadyPublished] = await tx.select().from(dailyTrivia)
-      .where(eq(dailyTrivia.date, targetDate)).limit(1);
-    if (alreadyPublished) return alreadyPublished;
-
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('trivia_fallback_reservation'))`);
-    let [fallback] = await tx.select().from(triviaFallback)
-      .where(and(isNull(triviaFallback.usedOn), eq(triviaFallback.category, category)))
-      .orderBy(asc(triviaFallback.createdAt), asc(triviaFallback.id))
-      .limit(1)
-      .for("update", { skipLocked: true });
-    let categoryMismatch = false;
-    if (!fallback) {
-      [fallback] = await tx.select().from(triviaFallback)
-        .where(isNull(triviaFallback.usedOn))
-        .orderBy(asc(triviaFallback.createdAt), asc(triviaFallback.id))
-        .limit(1)
-        .for("update", { skipLocked: true });
-      categoryMismatch = !!fallback && fallback.category !== category;
-    }
-    let questionRepeated = false;
-    if (!fallback) {
-      [fallback] = await tx.select().from(triviaFallback)
-        .orderBy(asc(triviaFallback.usedOn), asc(triviaFallback.createdAt), asc(triviaFallback.id))
-        .limit(1)
-        .for("update");
-      questionRepeated = !!fallback;
-    }
-    if (!fallback) {
-      throw new Error(
-        `TRIVIA FALLBACK INVENTORY EMPTY for ${targetDate}; no question is available to publish. ` +
-        `Seed verified fallback questions before retrying. ` +
-        `Generation failure: ${failureReason}`,
-      );
-    }
-
-    const [claimed] = await tx.update(triviaFallback)
-      .set({ usedOn: targetDate })
-      .where(questionRepeated
-        ? eq(triviaFallback.id, fallback.id)
-        : and(eq(triviaFallback.id, fallback.id), isNull(triviaFallback.usedOn)))
-      .returning({ id: triviaFallback.id });
-    if (!claimed) throw new Error("Could not atomically claim the selected trivia fallback question.");
-
-    const [row] = await tx.insert(dailyTrivia).values({
-      date: targetDate,
-      category: fallback.category,
-      question: fallback.question,
-      choices: fallback.choices,
-      correctIndex: fallback.correctIndex,
-      explanation: fallback.explanation,
-      difficulty: fallback.difficulty,
-      format: fallback.format ?? specialFormat,
-      verificationStatus: "fallback",
-      verificationNotes: [
-        `Seeded fallback used after generation failure: ${failureReason}`,
-        categoryMismatch ? `No unused ${category} fallback remained; used ${fallback.category} instead.` : "",
-        questionRepeated ? "The unused fallback pool was exhausted; the least-recently-used fallback was reused to keep this date populated." : "",
-      ].filter(Boolean).join(" "),
-      sourceBasis: fallback.verificationNotes,
-    }).onConflictDoNothing({ target: dailyTrivia.date }).returning();
-    if (row) {
-      fallbackPublished = true;
-      return row;
-    }
-
-    const [winner] = await tx.select().from(dailyTrivia)
-      .where(eq(dailyTrivia.date, targetDate)).limit(1);
-    if (!winner) throw new Error(`Fallback insert for ${targetDate} conflicted but no daily row exists.`);
-    return winner;
-    });
-  } catch (error) {
-    console.error(`[TriviaFallbackPoolExhausted] ${JSON.stringify({
-      severity: "alert",
-      targetDate,
-      category,
-      reason: error instanceof Error ? error.message : String(error),
-      continuityPolicy: "Never leave a date empty: use another unused vetted category, then the least-recently-used vetted fallback, with an alert.",
-    })}`);
-    throw error;
-  }
-
-  if (fallbackPublished) {
-    await logAttempt({
-      targetDate,
-      attempt: MAX_GENERATION_ATTEMPTS + 1,
-      question: {
-        category: published.category,
-        question: published.question,
-        choices: published.choices as TriviaQuestion["choices"],
-        correct_index: published.correctIndex,
-        explanation: published.explanation,
-        difficulty: published.difficulty as TriviaQuestion["difficulty"],
-        source_basis: published.sourceBasis ?? published.verificationNotes ?? "Seeded fallback source note unavailable.",
-      },
-      verdict: "fallback",
-      notes: `Fallback ${published.id} published. ${published.verificationNotes ?? ""}`,
-    });
-  }
-  if (
-    published.category !== category
-    || published.verificationNotes?.includes("least-recently-used") === true
-  ) {
-    console.error(`[TriviaFallbackContinuityAlert] ${JSON.stringify({
-      severity: "alert",
-      targetDate,
-      expectedCategory: category,
-      selectedCategory: published.category,
-      repeated: published.verificationNotes?.includes("least-recently-used") === true,
-      policy: "Keep every date populated; log category drift or fallback reuse and replenish the reviewed fallback pool.",
-    })}`);
-  }
-  console.error(`[TriviaFallbackAlert] ${JSON.stringify({
-    severity: "alert",
-    targetDate,
-      dailyTriviaId: published.id,
-    reason: failureReason,
-  })}`);
-  return { row: published, created: fallbackPublished, fallbackUsed: published.verificationStatus === "fallback" };
+  // One publication path for scheduled AND request-time fallback: neither may
+  // bypass full-history novelty checking or recycle an exhausted inventory.
+  const { ensureTodayQuestion } = await import("./trivia");
+  const result = await ensureTodayQuestion(targetDate, { fallbackOnly: true, failureReason, specialFormat });
+  const [published] = await db.select().from(dailyTrivia).where(eq(dailyTrivia.id, result.id)).limit(1);
+  if (!published) throw new Error(`Fallback publication for ${targetDate} could not be read.`);
+  return { row: published, created: true, fallbackUsed: published.verificationStatus === "fallback" };
 }
 
 /** Generates tomorrow's question, using the Eastern calendar date. */

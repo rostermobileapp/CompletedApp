@@ -7,7 +7,7 @@ import { ensureBadgeTables } from "../badgeDbInit.js";
 import { ensureTriviaTables } from "../triviaDbInit.js";
 import {
   canAccessTriviaPatches,
-  ensureTodayQuestion,
+  ensureTodayQuestion as ensureQuestion,
   getTodayTrivia,
   getTriviaPatches,
   getTriviaStats,
@@ -30,6 +30,11 @@ import {
 import { prepareTriviaTestDatabase } from "./triviaTestDatabase.js";
 import { pool } from "../db.js";
 import { generateTriviaForDate } from "../triviaGeneration.js";
+import { TRIVIA_MODEL } from "../triviaGeneration.js";
+
+// Lifecycle fixtures use a synthetic semantic reviewer, never a paid API.
+// The separate novelty tests exercise repeated facts and reviewer failures.
+const ensureTodayQuestion = (date?: string) => ensureQuestion(date, { fallbackOnly: true });
 
 after(async () => {
   await pool.end();
@@ -53,6 +58,15 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
   let testPatchDefinitionId: string | undefined;
   let insertedTestAccount = false;
   let databaseReady = false;
+  const savedKey = process.env.ANTHROPIC_API_KEY;
+  const savedFetch = globalThis.fetch;
+  process.env.ANTHROPIC_API_KEY = "isolated-trivia-review-fixture";
+  globalThis.fetch = (async (url: any) => {
+    if (String(url).includes("/models/")) return Response.json({ id: TRIVIA_MODEL });
+    return Response.json({ content: [{ type: "text", text: JSON.stringify({
+      repeats_fact: false, confidence: "high", matching_history_index: null, notes: "Independent synthetic lifecycle fixture.",
+    }) }] });
+  }) as typeof fetch;
   const fallbackTestDates = ["2099-01-01", "2099-01-02", "2099-01-03", "2099-01-04"];
   const generatedTestDates = [
     ...resetDates.filter((date) => date !== today),
@@ -303,14 +317,15 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
     assert.match(String(categoryDriftAudit.notes), /No unused .* fallback remained/);
 
     await db.execute(sql`UPDATE trivia_fallback SET used_on = '1999-01-01'::date`);
-    const exhausted = await ensureTodayQuestion(fallbackTestDates[1]);
-    assert.match(exhausted.verification_notes ?? "", /inventory was exhausted/);
+    await assert.rejects(ensureTodayQuestion(fallbackTestDates[1]), /TRIVIA_UNIQUE_INVENTORY_EXHAUSTED/);
+    assert.equal((await db.execute(sql`SELECT id FROM daily_trivia WHERE date = ${fallbackTestDates[1]}::date`)).rows.length, 0);
     const exhaustedAudit = (await db.execute(sql`
       SELECT verdict, notes FROM trivia_generation_attempts
       WHERE target_date = ${fallbackTestDates[1]}::date ORDER BY created_at DESC LIMIT 1
     `)).rows[0];
-    assert.equal(exhaustedAudit.verdict, "fallback");
-    assert.match(String(exhaustedAudit.notes), /inventory was exhausted/);
+    assert.equal(exhaustedAudit.verdict, "error");
+    assert.match(String(exhaustedAudit.notes), /TRIVIA_UNIQUE_INVENTORY_EXHAUSTED/);
+    await db.execute(sql`UPDATE trivia_fallback SET used_on = NULL WHERE used_on = '1999-01-01'::date`);
 
     // Scheduler/manual generation and on-demand publication serialize on the
     // exact same date advisory key, so only one row wins and neither leaks a
@@ -341,13 +356,12 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
     try {
       process.env.ANTHROPIC_API_KEY = "integration-test-not-a-secret";
       globalThis.fetch = (async () => new Response("model unavailable", { status: 404 })) as typeof fetch;
-      const generated = await generateTriviaForDate(fallbackTestDates[3]);
-      assert.equal(generated.fallbackUsed, true);
-      assert.equal(generated.row.verificationStatus, "fallback");
+      await assert.rejects(generateTriviaForDate(fallbackTestDates[3]), /unavailable/);
+      assert.equal((await db.execute(sql`SELECT id FROM daily_trivia WHERE date = ${fallbackTestDates[3]}::date`)).rows.length, 0);
       assert.ok((await db.execute(sql`
         SELECT id FROM trivia_generation_attempts
         WHERE target_date = ${fallbackTestDates[3]}::date AND verdict IN ('error', 'fallback')
-      `)).rows.length >= 2, "model failure and fallback publication are persisted for review");
+      `)).rows.length >= 2, "model failure and blocked fallback are persisted for review");
     } finally {
       globalThis.fetch = originalFetch;
       if (originalApiKey === undefined) delete process.env.ANTHROPIC_API_KEY;
@@ -357,13 +371,14 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
     // The maintenance reset can affect only the U00001 display-ID account,
     // counts points via progress_awarded, re-dates surviving tiers from their
     // nth correct answer, and deletes stale pending category notifications.
+    if (isTriviaTestMode()) {
     const resetViewer = { id: testUserId, role: "free_tier", dateOfBirth: "1980-01-01" };
     for (const date of resetDates) {
       const resetCategory = categoryForTriviaDate(date);
       if (date !== today) {
         await publishTriviaQuestion(date, {
           category: resetCategory,
-          question: `Which category label applies on ${date}?`,
+          question: `Fixture ${date} ${randomUUID()}`,
           choices: ["Hockey", "Baseball", "Soccer", "Tennis"],
           correct_index: 0,
           explanation: "This is an isolated trivia lifecycle fixture.",
@@ -417,7 +432,7 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
     const wrongQuestionCategory = categoryForTriviaDate(wrongAnswerDate);
     await publishTriviaQuestion(wrongAnswerDate, {
       category: wrongQuestionCategory,
-      question: `Which category label applies on ${wrongAnswerDate}?`,
+      question: `Fixture ${wrongAnswerDate} ${randomUUID()}`,
       choices: ["Hockey", "Baseball", "Soccer", "Tennis"],
       correct_index: 0,
       explanation: "This is an isolated incorrect-answer reset fixture.",
@@ -436,6 +451,10 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
     assert.deepEqual(await resetTriviaAnswer(wrongAnswerDate), { reset: true, progressReversed: 0 });
     assert.equal((await getTriviaStats(testUserId, today)).total_answered, 2);
     assert.equal((await getTriviaStats(testUserId, today)).total_correct, 2);
+
+    } else {
+      await assert.rejects(resetTriviaAnswer(today), /disabled outside test mode/);
+    }
 
     const originalTestMode = process.env.TRIVIA_TEST_MODE;
     const originalTestUserIds = process.env.TRIVIA_TEST_USER_IDS;
@@ -465,7 +484,7 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
     async function configAnswer(date: string) {
       await publishTriviaQuestion(date, {
         category: question.category,
-        question: `Which sport is featured in the isolated fixture for ${date}?`,
+        question: `Fixture ${date} ${randomUUID()}`,
         choices: ["Hockey", "Baseball", "Soccer", "Tennis"],
         correct_index: 0, explanation: "This is an isolated configuration regression fixture.",
         difficulty: "easy",
@@ -510,6 +529,9 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
       SELECT count(*)::int AS count FROM badge_earned_events WHERE user_id = ${paidUserId}
     `)).rows[0].count), beforeConfigEvents, "configuration edits and recrossings never emit celebrations");
   } finally {
+    globalThis.fetch = savedFetch;
+    if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = savedKey;
     if (databaseReady) {
       if (originalTiers) await updateTriviaTiers(originalTiers);
       if (originalCategoryPatchId && testPatchDefinitionId) {
@@ -532,6 +554,107 @@ test("daily trivia atomically answers once, preserves lifetime patch progress, a
         await db.execute(sql`DELETE FROM trivia_generation_attempts WHERE target_date = ${date}::date`);
         await db.execute(sql`DELETE FROM daily_trivia WHERE date = ${date}::date`);
       }
+    }
+  }
+});
+
+test("all publishers reject historical facts and serialize concurrent dates without altering published results", async () => {
+  await prepareTriviaTestDatabase();
+  await ensureBadgeTables();
+  await ensureTriviaTables();
+  const key = randomUUID();
+  const dates = Array.from({ length: 7 }, (_, i) => shiftDateKey("2077-01-01", i * 9));
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ANTHROPIC_API_KEY;
+  let failReview = false;
+  let generationCalls = 0;
+  process.env.ANTHROPIC_API_KEY = "synthetic-novelty-regression";
+  const fixture = {
+    category: categoryForTriviaDate(dates[0]),
+    question: `Novelty ${key}`,
+    choices: ["Hockey", "Baseball", "Soccer", "Tennis"] as [string, string, string, string],
+    correct_index: 0,
+    explanation: "Independent synthetic fact for publication regression.",
+    difficulty: "easy" as const,
+    source_basis: "https://example.com/isolated-test",
+  };
+  globalThis.fetch = (async (url, options) => {
+    if (String(url).includes("/models/")) return Response.json({ id: TRIVIA_MODEL });
+    const prompt = JSON.parse(String(options?.body)).messages[0].content as string;
+    if (prompt.startsWith("Create exactly")) {
+      generationCalls++;
+      return Response.json({ content: [{ type: "text", text: JSON.stringify({
+        ...fixture, question: `Generated ${key}`, difficulty: "easy",
+      }) }] });
+    }
+    if (prompt.startsWith("Independently verify")) return Response.json({
+      content: [{ type: "text", text: JSON.stringify({
+        independent_correct_index: 0, keyed_answer_correct: true,
+        another_choice_arguably_correct: false, time_sensitive_or_ambiguous: false,
+        confidence: "high", notes: "Synthetic answer verified.",
+      }) }],
+    });
+    if (failReview) return Response.json({ content: [{ type: "text", text: "{}" }] });
+    const candidate = JSON.parse(prompt.split("Candidate:\n")[1].split("\nIndexed history")[0]);
+    const history = JSON.parse(prompt.split("Indexed history (indices start at zero):\n")[1].split("\nReturn ONLY")[0]);
+    const match = candidate.question === `Rephrased ${key}`
+      ? history.findIndex((entry: { question: string }) => entry.question === fixture.question) : -1;
+    return Response.json({ content: [{ type: "text", text: JSON.stringify({
+      repeats_fact: match >= 0, confidence: "high",
+      matching_history_index: match >= 0 ? match : null, notes: match >= 0 ? "Same underlying synthetic fact." : "New synthetic fact.",
+    }) }] });
+  }) as typeof fetch;
+  try {
+    const first = await publishTriviaQuestion(dates[0], fixture);
+    assert.equal(first.published, true);
+    const original = await ensureTodayQuestion(dates[0]);
+    await assert.rejects(publishTriviaQuestion(dates[1], fixture), /exact duplicate/);
+    await assert.rejects(publishTriviaQuestion(dates[1], { ...fixture, question: `Rephrased ${key}` }), /Repeated trivia fact/);
+    const retry = await publishTriviaQuestion(dates[0], fixture);
+    assert.equal(retry.published, false);
+    assert.deepEqual(retry.question, original, "existing dates remain idempotent, even if their history is duplicated");
+    const racing = { ...fixture, question: `Race ${key}` };
+    const results = await Promise.allSettled([
+      publishTriviaQuestion(dates[2], racing), publishTriviaQuestion(dates[3], racing),
+    ]);
+    assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+    assert.equal(results.filter((result) => result.status === "rejected").length, 1);
+    failReview = true;
+    await assert.rejects(publishTriviaQuestion(dates[4], { ...fixture, question: `Uncertain ${key}` }));
+    assert.equal((await db.execute(sql`SELECT id FROM daily_trivia WHERE date = ${dates[4]}::date`)).rows.length, 0);
+    failReview = false;
+    const recovered = await ensureQuestion(dates[5]);
+    assert.equal(recovered.verification_status, "verified");
+    assert.equal(recovered.question, `Generated ${key}`);
+    assert.equal(generationCalls, 1, "missing-day request uses actual fresh generation, not automatic fallback");
+    for (const [suffix, text] of [
+      ["exact", fixture.question], ["variation", `Rephrased ${key}`], ["new", `Emergency ${key}`],
+    ]) {
+      await pool.query(
+        `INSERT INTO trivia_fallback
+          (slug, category, question, choices, correct_index, explanation, difficulty, verification_notes, created_at)
+         VALUES ($1, $2::trivia_category, $3, $4::jsonb, 0, $5, 'easy', $6, $7::timestamp)`,
+        [`novelty-${key}-${suffix}`, fixture.category, text, JSON.stringify(fixture.choices),
+          fixture.explanation, "https://example.com/isolated-test",
+          suffix === "exact" ? "1900-01-01" : suffix === "variation" ? "1901-01-01" : "1902-01-01"],
+      );
+    }
+    const emergency = await ensureTodayQuestion(dates[6]);
+    assert.equal(emergency.question, `Emergency ${key}`, "fallback skips exact and semantic repeats even when marked unused");
+    const duplicateReservations = await pool.query(
+      "SELECT used_on FROM trivia_fallback WHERE slug = ANY($1::text[])",
+      [[`novelty-${key}-exact`, `novelty-${key}-variation`]],
+    );
+    assert.ok(duplicateReservations.rows.every((entry) => entry.used_on === null));
+    assert.deepEqual(await ensureTodayQuestion(dates[0]), original);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = originalKey;
+    await pool.query("DELETE FROM trivia_fallback WHERE slug LIKE $1", [`novelty-${key}-%`]);
+    for (const date of dates) {
+      await db.execute(sql`DELETE FROM trivia_generation_attempts WHERE target_date = ${date}::date`);
+      await db.execute(sql`DELETE FROM daily_trivia WHERE date = ${date}::date`);
     }
   }
 });

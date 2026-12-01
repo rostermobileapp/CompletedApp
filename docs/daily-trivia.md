@@ -32,7 +32,8 @@ the exact requested model ID, `claude-sonnet-5-5`. That ID was found in
 [Anthropic's official model catalogue](https://docs.anthropic.com/en/docs/about-claude/models/all-models).
 There is no silent model substitution: missing credentials, an unavailable
 model, exhausted retries, invalid JSON, or a rejected answer are recorded and
-lead to a vetted fallback question.
+try the vetted fallback path. Fallback publication still requires a successful
+full-history novelty review; an AI outage must not bypass that review.
 
 Before the first production Messages request in each CLI process, generation
 makes an authenticated `GET /v1/models/claude-sonnet-5-5` with the configured API
@@ -44,7 +45,8 @@ Set `ANTHROPIC_API_KEY` as a server-side Replit Secret. Do not put it in a
 client environment variable. API calls use exponential backoff for transient
 failures (three request attempts per API call); a generation attempt consists
 of one question-generation call and a separate blind verification call. There
-are at most three generation/verification attempts per date.
+are at most three generation/verification attempts per date, plus a separate
+full-history novelty review before publication.
 
 The temporary audience gate is independent of patch entitlements:
 
@@ -206,13 +208,22 @@ ORDER BY target_date, attempt, created_at;
 
 Fallback questions are seeded from `server/triviaFallbackSeed.ts`, include a
 source URL in their verification notes, and are never overwritten by a seed
-rerun. For continuity, generation first consumes an unused fallback from the
-scheduled category, then an unused fallback from another category if needed,
-and only after all unused rows are gone reuses the least-recently-used vetted
-fallback. Category drift and any reuse are explicitly logged as alerts; the
-question's stored category still determines which patch receives progress.
-If the inventory table itself is empty, generation fails loudly rather than
-publishing a fabricated question. Replenish it with verified, sourced rows.
+rerun. All publication paths check the complete saved history, including future
+scheduled dates, not a rolling 60-day window. Exact/close text matches are rejected
+locally. A separate semantic review checks question, answer choices, correct answer,
+and explanation in bounded batches covering every historical entry. Rewording,
+reversing question/answer, or changing distractors does not make a fact new.
+Low-confidence or unavailable novelty review blocks publication.
+
+If a day is missing, the app attempts fresh generation before using the emergency
+pool. Only unused fallback rows that pass the same full-history checks qualify;
+another category may be used if necessary and is logged. Used questions are never
+recycled. If no verified unique question is available, publication fails with an
+explicit error rather than knowingly repeating trivia. Replenish the vetted pool
+and investigate the scheduled generator; never reset `used_on` to refill inventory.
+Every publisher shares a cross-date transaction lock and re-reads history under
+that lock, preventing concurrent dates from publishing the same fact. Existing
+published dates and player answers/progress are left untouched.
 
 ## Change patch thresholds or category mapping
 

@@ -24,6 +24,18 @@ import {
 } from "@shared/trivia";
 import { getTrophyCaseAccess } from "./badges";
 import { buildTriviaPatchView, type TriviaPatchTierRow } from "@shared/triviaPatch";
+import { TriviaRepeatError, type TriviaFact } from "./triviaUniqueness";
+
+async function assertUnpublishedFact(
+  client: Pick<import("pg").PoolClient, "query">,
+  candidate: TriviaFact,
+): Promise<void> {
+  const history = (await client.query<TriviaFact>(
+    "SELECT question, choices, correct_index, explanation FROM daily_trivia ORDER BY date",
+  )).rows;
+  const { verifyTriviaNovelty } = await import("./triviaGeneration");
+  await verifyTriviaNovelty(candidate, history);
+}
 
 export { isTriviaDefinition } from "@shared/trivia";
 
@@ -128,6 +140,19 @@ export async function publishTriviaQuestion(
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`daily_trivia:${dateKey}`]);
+    const existing = (await client.query<TriviaQuestionRow>(
+      `SELECT id, date::text, category::text, question, choices, correct_index, explanation, difficulty, format,
+        verification_status, verification_notes, source_basis FROM daily_trivia WHERE date = $1::date`,
+      [dateKey],
+    )).rows[0];
+    if (existing) {
+      await client.query("COMMIT");
+      return { published: false, question: mapQuestion(existing) };
+    }
+    // Shared by every publishing path and every date. Re-read history while
+    // holding it so parallel scheduled dates cannot publish equivalent facts.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('trivia_fallback_reservation'))");
+    await assertUnpublishedFact(client, question);
     const result = await client.query<TriviaQuestionRow>(
       `INSERT INTO daily_trivia
         (date, category, question, choices, correct_index, explanation, difficulty, format, verification_status, verification_notes, source_basis)
@@ -158,7 +183,10 @@ export async function publishTriviaQuestion(
   }
 }
 
-export async function ensureTodayQuestion(dateKey = easternDateKey()): Promise<ReturnType<typeof mapQuestion>> {
+export async function ensureTodayQuestion(
+  dateKey = easternDateKey(),
+  options: { fallbackOnly?: boolean; failureReason?: string; specialFormat?: string | null } = {},
+): Promise<ReturnType<typeof mapQuestion>> {
   if (!isTriviaDateKey(dateKey)) throw new Error(`Invalid trivia date: ${dateKey}`);
   const publishedQuestionQuery = `SELECT id, date::text, category::text, question, choices, correct_index, explanation, difficulty, format,
         verification_status, verification_notes, source_basis FROM daily_trivia WHERE date = $1::date`;
@@ -166,6 +194,15 @@ export async function ensureTodayQuestion(dateKey = easternDateKey()): Promise<R
   // Missing-day publication still uses the locked, rechecked path below.
   const published = (await pool.query<TriviaQuestionRow>(publishedQuestionQuery, [dateKey])).rows[0];
   if (published) return mapQuestion(published);
+  // If the scheduled generator missed a day, try fresh generation instead of
+  // silently consuming/recycling the small emergency pool forever.
+  if (!options.fallbackOnly) {
+    const { generateTriviaForDate } = await import("./triviaGeneration");
+    await generateTriviaForDate(dateKey);
+    const generated = (await pool.query<TriviaQuestionRow>(publishedQuestionQuery, [dateKey])).rows[0];
+    if (!generated) throw new Error(`Trivia generation returned without a question for ${dateKey}.`);
+    return mapQuestion(generated);
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -183,36 +220,32 @@ export async function ensureTodayQuestion(dateKey = easternDateKey()): Promise<R
     // same fallback row during concurrent scheduler and request execution.
     await client.query("SELECT pg_advisory_xact_lock(hashtext('trivia_fallback_reservation'))");
     const expectedCategory = categoryForTriviaDate(dateKey);
-    let fallback = (await client.query(
+    const candidates = (await client.query(
       `SELECT id, category::text, question, choices, correct_index, explanation, difficulty, format, verification_notes
-       FROM trivia_fallback WHERE used_on IS NULL AND category = $1::trivia_category
-       ORDER BY created_at, id LIMIT 1 FOR UPDATE`,
+       FROM trivia_fallback WHERE used_on IS NULL
+       ORDER BY (category = $1::trivia_category) DESC, created_at, id FOR UPDATE`,
       [expectedCategory],
-    )).rows[0];
-    let categoryMismatch = false;
-    let reused = false;
-    if (!fallback) {
-      fallback = (await client.query(
-        `SELECT id, category::text, question, choices, correct_index, explanation, difficulty, format, verification_notes
-         FROM trivia_fallback WHERE used_on IS NULL ORDER BY created_at, id LIMIT 1 FOR UPDATE`,
-      )).rows[0];
-      categoryMismatch = !!fallback && fallback.category !== expectedCategory;
+    )).rows;
+    let fallback: (typeof candidates)[number] | undefined;
+    for (const candidate of candidates) {
+      try {
+        await assertUnpublishedFact(client, candidate);
+        fallback = candidate;
+        break;
+      } catch (error) {
+        // An actual duplicate can be skipped. An API failure or uncertainty
+        // must stop publication, never count as a successful novelty review.
+        if (!(error instanceof TriviaRepeatError)) throw error;
+      }
     }
-    if (!fallback) {
-      fallback = (await client.query(
-        `SELECT id, category::text, question, choices, correct_index, explanation, difficulty, format, verification_notes
-         FROM trivia_fallback ORDER BY used_on ASC NULLS FIRST, created_at, id LIMIT 1 FOR UPDATE`,
-      )).rows[0];
-      if (!fallback) throw new Error("Trivia continuity failure: fallback inventory is empty; no daily question can be published.");
-      reused = true;
-      categoryMismatch = fallback.category !== expectedCategory;
-    }
+    if (!fallback) throw new Error("TRIVIA_UNIQUE_INVENTORY_EXHAUSTED: no unused, non-repeating question is available. Replenish verified inventory; used questions will not be recycled.");
+    const categoryMismatch = fallback.category !== expectedCategory;
 
     await client.query(`UPDATE trivia_fallback SET used_on = $2::date WHERE id = $1`, [fallback.id, dateKey]);
     const fallbackNotes = [
       String(fallback.verification_notes),
+      options.failureReason ? `Fresh generation failed: ${options.failureReason}` : "",
       categoryMismatch ? `No unused ${expectedCategory} fallback remained; used ${fallback.category} instead.` : "",
-      reused ? "The unused fallback inventory was exhausted; this question was reused to preserve daily continuity." : "",
     ].filter(Boolean).join(" ");
     const result = await client.query<TriviaQuestionRow>(
       `INSERT INTO daily_trivia
@@ -223,7 +256,7 @@ export async function ensureTodayQuestion(dateKey = easternDateKey()): Promise<R
          verification_status, verification_notes, source_basis`,
       [
         dateKey, fallback.category, fallback.question, JSON.stringify(fallback.choices),
-        fallback.correct_index, fallback.explanation, fallback.difficulty, fallback.format, fallbackNotes, fallback.verification_notes,
+        fallback.correct_index, fallback.explanation, fallback.difficulty, fallback.format ?? options.specialFormat ?? null, fallbackNotes, fallback.verification_notes,
       ],
     );
     const published = result.rows[0] ?? (await client.query<TriviaQuestionRow>(
