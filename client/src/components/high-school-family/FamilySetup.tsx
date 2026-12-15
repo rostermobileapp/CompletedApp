@@ -9,6 +9,7 @@ import { teamRequestSignal } from "@/lib/teamRequestScope";
 import { ApiError } from "@/lib/queryClient";
 import { FAMILY_API, familyRequest, type FamilyRequestFn } from "@/lib/familySetupApi";
 import { familyConsentProblems } from "@/lib/familyConsentValidation";
+import { normalizeSchoolInvitationToken } from "@shared/highSchoolInvitationCode";
 import "@/components/high-school-onboarding/onboarding.css";
 import "./family-setup.css";
 
@@ -132,7 +133,10 @@ export function FamilySetup({
   const [state, setState] = useState<FamilySetupState | null>(null);
   const [players, setPlayers] = useState<FamilyPlayer[]>([]);
   const [guardian, setGuardian] = useState(false);
-  const [teamCode, setTeamCode] = useState("");
+  const [teamCode, setTeamCode] = useState(() => {
+    const queryCode = new URLSearchParams(window.location.search).get("teamCode") ?? "";
+    return normalizeSchoolInvitationToken(queryCode) ?? "";
+  });
   const [invitationToken, setInvitationToken] = useState("");
   const [joinMode, setJoinMode] = useState<JoinMode>("code");
   const [busy, setBusy] = useState("");

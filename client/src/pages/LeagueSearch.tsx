@@ -35,7 +35,7 @@ export default function LeagueSearch() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const inviteCode = normalizeSchoolInviteCode(search);
-  const submitSearch = () => setCommittedSearch(search.trim());
+  const submitSearch = () => setCommittedSearch(inviteCode ? '' : search.trim());
 
   const { data: leagues, isLoading, error } = useQuery({
     queryKey: ['/api/leagues', { sport: 'hockey', search: committedSearch }],
@@ -51,7 +51,7 @@ export default function LeagueSearch() {
       }
       return response.json();
     },
-    enabled: committedSearch.trim().length > 0,
+    enabled: committedSearch.trim().length > 0 && !normalizeSchoolInviteCode(committedSearch),
   });
 
   const joinLeagueMutation = useMutation({
@@ -134,13 +134,13 @@ export default function LeagueSearch() {
       
       {/* League List */}
       <div className="flex-1 px-6">
-        {inviteCode && <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="school-invite-code-action">
-          <p className="text-sm font-medium">This looks like a High School or Youth team code.</p>
+        {inviteCode ? <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="school-invite-code-action">
+          <p className="text-sm font-medium">High School and Youth team codes do not appear in public league search results.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Continue with this code to request access to the team. A coach must approve player requests.</p>
           <button type="button" className="mt-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" onClick={() => navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(inviteCode)}`)}>
-            Continue with this team code
+            Continue with code {inviteCode}
           </button>
-        </div>}
-        {committedSearch.trim().length === 0 ? (
+        </div> : committedSearch.trim().length === 0 ? (
           // No search performed yet - show initial message
           <div className="text-center py-12" data-testid="initial-search-message">
             <Search className="w-16 h-16 text-muted-foreground mx-auto mb-4" />

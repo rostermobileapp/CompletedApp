@@ -97,7 +97,9 @@ export function LiveFamilyBoundary({ children, entry }: { children: ReactNode; e
     if(path==="/high-school/testing"||path==="/high-school/onboarding/approvals")
       return <ProductionOnboardingTest actorId={user.id} approvals={path.endsWith("/approvals")}/>;
     if(path==="/high-school/onboarding")return <HighSchoolYouthOnboarding key={user.id}
-      onAdult={()=>navigate("/profile")} onParent={()=>navigate("/high-school/family")}/>;
+      onAdult={()=>navigate("/profile")} onParent={teamCode=>navigate(teamCode
+        ? `/high-school/family?teamCode=${encodeURIComponent(teamCode)}`
+        : "/high-school/family")}/>;
     return <Suspense fallback={<main role="status">Loading school team…</main>}>
       <SchoolRuntime entry={entry}>{children}</SchoolRuntime>
     </Suspense>;

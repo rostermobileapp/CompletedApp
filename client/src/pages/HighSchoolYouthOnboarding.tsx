@@ -21,7 +21,7 @@ import { ScreenFrame } from "@/components/high-school-onboarding/shared";
 import { StaffSchoolRequestScreen, type SchoolRequest } from "@/components/high-school-onboarding/StaffSchoolRequestScreen";
 import { ProfileScreen, type HsProfileDraft } from "@/components/high-school-onboarding/ProfileScreen";
 import { ReferralScreen } from "@/components/high-school-onboarding/ReferralScreen";
-import { normalizeSchoolInviteCode } from "@shared/highSchoolInvitationCode";
+import { normalizeSchoolInvitationToken, normalizeSchoolInviteCode } from "@shared/highSchoolInvitationCode";
 
 const API="/api/high-school/onboarding";
 export type RequestFn=(method:string,path:string,body?:unknown)=>Promise<any>;
@@ -34,7 +34,7 @@ function newPlayer():ParentPlayer{return{id:crypto.randomUUID(),firstName:"",las
 const blankLeague=():LeagueDraft=>({details:{name:"",state:"",season:""},schools:[],schedule:[],invitations:[]});
 
 export default function HighSchoolYouthOnboarding({request=realRequest,authenticated=true,preview=false,onChange,onAdult,onParent}:{
-  request?:RequestFn;authenticated?:boolean;preview?:boolean;onChange?:()=>void;onAdult?:(role?:string)=>void;onParent?:()=>void;
+  request?:RequestFn;authenticated?:boolean;preview?:boolean;onChange?:()=>void;onAdult?:(role?:string)=>void;onParent?:(teamCode?:string)=>void;
 }) {
   const [state,setState]=useState<any>(); const [view,setView]=useState<View>(authenticated?"hockey":"signup");
   const [hockey,setHockey]=useState<Hockey>(""); const [adultRole,setAdultRole]=useState("");
@@ -181,7 +181,7 @@ export default function HighSchoolYouthOnboarding({request=realRequest,authentic
     if(!hsRole)return;
     // Existing live adults use additive, email-protected Family setup. Never
     // convert their primary account into the original DEV-only parent flow.
-    if(hsRole==="parent"&&onParent){onParent();return;}
+    if(hsRole==="parent"&&onParent){onParent(normalizeSchoolInvitationToken(entry)??undefined);return;}
     const current=latestState.current;
     if(current?.path!==hsRole)await request("POST",`${API}/choose`,{path:hsRole});
     const next=await refresh();
