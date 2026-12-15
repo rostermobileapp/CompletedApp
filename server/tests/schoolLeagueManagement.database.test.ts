@@ -133,10 +133,25 @@ test("school league owner manages real teams and invitations without acquiring a
       const invite = await service.invitation(a.league, leagueId, { kind: "staff", email: a.applicant.email, teamId: team.id, role: "head_coach" });
       assert.equal(invite.delivery, "manual");assert.match(invite.invitation, /^[A-HJ-NP-Z2-9]{6}$/);
       await intake.choose(a.applicant, { path: "staff" });
+      await intake.choose(a.assistant, { path: "staff" });
+      const assistantState = await intake.state(a.assistant);
+      await reject(intake.lookup(a.assistant, invite.invitation, assistantState.revision), "INVALID_INVITATION");
+      const expiredInvite = await service.invitation(a.league, leagueId, {
+        kind: "staff", email: a.assistant.email, teamId: team.id, role: "assistant_coach",
+      });
+      await pool.query("UPDATE hs_onboarding.invitations SET expires_at=now()-interval '1 second' WHERE token_digest=$1",
+        [parentDigest(expiredInvite.invitation)]);
+      const assistantStateAfterMismatch = await intake.state(a.assistant);
+      await reject(intake.lookup(a.assistant, expiredInvite.invitation, assistantStateAfterMismatch.revision), "INVALID_INVITATION");
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM hs_onboarding.staff_requests WHERE auth_id=$1",
+        [a.assistant.authId])).rows[0].n, 0);
       const state = await intake.state(a.applicant);
       await intake.lookup(a.applicant, invite.invitation, state.revision);
       const pending = (await service.workspace(a.league, leagueId)).staffRequests.find(row => row.authId === a.applicant.authId)!;
       assert.equal(pending.role, "head_coach");
+      assert.equal((await pool.query("SELECT status FROM hs_onboarding.staff_requests WHERE id=$1", [pending.id])).rows[0].status, "pending");
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM hs_onboarding.staff_requests WHERE auth_id=$1",
+        [a.applicant.authId])).rows[0].n, 1);
       assert.equal((await pool.query("SELECT 1 FROM public.team_memberships WHERE user_id=$1 AND team_id=$2", [a.applicant.authId, team.id])).rows.length, 0);
       await reject(service.staffDecision(a.outsider, leagueId, pending.id, { approve: true }), "LEAGUE_MANAGEMENT_FORBIDDEN");
       await service.staffDecision(a.league, leagueId, pending.id, { approve: true });
