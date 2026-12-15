@@ -9086,6 +9086,22 @@ export async function registerRoutes(app: Express, services: RouteServices = {})
     }
   });
 
+  app.get('/api/teams/invite-code/:code', isAuthenticated, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Pragma', 'no-cache');
+    try {
+      const { lookupSchoolTeamByInviteCode } = await import('./schoolTeamInviteCode');
+      const team = await lookupSchoolTeamByInviteCode(pool, req.params.code);
+      if (!team) {
+        return res.status(404).json({ message: 'No team found for that invite code' });
+      }
+      res.json(team);
+    } catch (error) {
+      console.error('Error looking up team invite code:', error);
+      res.status(500).json({ message: 'Failed to look up team invite code' });
+    }
+  });
+
   app.get("/api/teams/:id", isAuthenticated, async (req: any, res) => {
     try {
       const teamId = req.params.id;
