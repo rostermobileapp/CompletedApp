@@ -10,14 +10,7 @@ export default function TeamSearch() {
   const [committedSearch, setCommittedSearch] = useState('');
   const [, navigate] = useLocation();
   const inviteCode = normalizeSchoolInviteCode(search);
-  const submitSearch = () => {
-    const code = normalizeSchoolInviteCode(search);
-    if (code) {
-      navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(code)}`);
-      return;
-    }
-    setCommittedSearch(search.trim());
-  };
+  const submitSearch = () => setCommittedSearch(search.trim());
 
   const { data: teams, isLoading } = useQuery({
     queryKey: ['/api/teams/search', { search: committedSearch }],
@@ -28,7 +21,7 @@ export default function TeamSearch() {
       const response = await apiRequest('GET', `/api/teams/search?${params}`);
       return response.json();
     },
-    enabled: committedSearch.trim().length > 0 && !normalizeSchoolInviteCode(committedSearch) && !inviteCode,
+    enabled: committedSearch.trim().length > 0,
   });
 
 
@@ -77,7 +70,7 @@ export default function TeamSearch() {
             Continue with this team code
           </button>
         </div>}
-        {inviteCode ? null : committedSearch.trim().length === 0 ? (
+        {committedSearch.trim().length === 0 ? (
           <div className="text-center py-12" data-testid="initial-search-message">
             <Users className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
             <h3 className="text-lg font-semibold mb-2">Search for Teams</h3>

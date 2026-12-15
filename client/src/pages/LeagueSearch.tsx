@@ -35,14 +35,7 @@ export default function LeagueSearch() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const inviteCode = normalizeSchoolInviteCode(search);
-  const submitSearch = () => {
-    const code = normalizeSchoolInviteCode(search);
-    if (code) {
-      navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(code)}`);
-      return;
-    }
-    setCommittedSearch(search.trim());
-  };
+  const submitSearch = () => setCommittedSearch(search.trim());
 
   const { data: leagues, isLoading, error } = useQuery({
     queryKey: ['/api/leagues', { sport: 'hockey', search: committedSearch }],
@@ -58,7 +51,7 @@ export default function LeagueSearch() {
       }
       return response.json();
     },
-    enabled: committedSearch.trim().length > 0 && !normalizeSchoolInviteCode(committedSearch) && !inviteCode,
+    enabled: committedSearch.trim().length > 0,
   });
 
   const joinLeagueMutation = useMutation({
@@ -147,7 +140,7 @@ export default function LeagueSearch() {
             Continue with this team code
           </button>
         </div>}
-        {inviteCode ? null : committedSearch.trim().length === 0 ? (
+        {committedSearch.trim().length === 0 ? (
           // No search performed yet - show initial message
           <div className="text-center py-12" data-testid="initial-search-message">
             <Search className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
