@@ -66,7 +66,13 @@ test("school league owner manages real teams and invitations without acquiring a
       assert.equal(canonical.league_id, leagueId);assert.equal(canonical.program_id, program.id);
       assert.equal((await pool.query("SELECT count(*)::int AS n FROM public.team_memberships WHERE user_id=$1", [a.league.authId])).rows[0].n, before);
       const workspace = await service.workspace(a.league, leagueId);
-      assert.ok(workspace.teams.some(row => row.id === team.id));assert.ok(!JSON.stringify(workspace).includes(team.teamCode));
+      const createdTeam = workspace.teams.find(row => row.id === team.id);
+      assert.ok(createdTeam);
+      if (Object.prototype.hasOwnProperty.call(record, "invite_code")) {
+        assert.equal(createdTeam.inviteCode, team.teamCode);
+      } else {
+        assert.equal(createdTeam.inviteCode, null);
+      }
     });
     await t.test("one school has multiple programs and a program has three independent teams", async () => {
       await service.team(a.league, leagueId, { programId: program.id, name: "JV" });

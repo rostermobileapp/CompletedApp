@@ -14,7 +14,7 @@ import { StaffBase } from "./highSchoolStaffBase";
 import { SchoolPlayerEligibilityService } from "./schoolPlayerEligibility";
 import { deleteSchool, requireSchoolStructure, schoolDeletionPreview, updateSchool } from "./schoolStructureManagement";
 import { deleteProgramOrTeam, structureDeletionPreview } from "./schoolProgramTeamDeletion";
-import { createSchoolTeamInviteCode } from "./schoolTeamInviteCode";
+import { createSchoolTeamInviteCode, hasTeamInviteCodeColumn } from "./schoolTeamInviteCode";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const decision = z.object({ approve: z.boolean() }).strict();
@@ -128,7 +128,10 @@ export class SchoolLeagueManagement extends StaffBase {
       const programs = (await db.query(`SELECT p.id,p.name,coalesce(s.town,p.town) AS town,p.status,p.school_id AS "schoolId"
         FROM hs_onboarding.programs p LEFT JOIN hs_onboarding.schools s ON s.id=p.school_id
         WHERE p.league_id=$1 AND p.deleted_at IS NULL ORDER BY s.name,p.name`, [leagueId])).rows;
-      const teams = (await db.query(`SELECT t.id,t.name,t.program_id AS "programId" FROM hs_onboarding.teams t
+      const hasInviteCode = await hasTeamInviteCodeColumn(db);
+      const teams = (await db.query(`SELECT t.id,t.name,t.program_id AS "programId",
+        ${hasInviteCode ? 't.invite_code AS "inviteCode"' : 'NULL::text AS "inviteCode"'}
+        FROM hs_onboarding.teams t
         JOIN hs_onboarding.programs p ON p.id=t.program_id
         WHERE p.league_id=$1 AND p.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY p.name,t.name`, [leagueId])).rows;
       const staffRequests = (await db.query(`SELECT r.id,r.auth_id AS "authId",r.role,coalesce(s.name,p.name) AS school,t.name AS "teamName",
@@ -190,7 +193,11 @@ export class SchoolLeagueManagement extends StaffBase {
       if (!(await db.query("SELECT 1 FROM hs_onboarding.programs WHERE id=$1 AND league_id=$2 AND status='approved' FOR UPDATE", [data.programId, leagueId])).rows.length)
         throw new OnboardingError("PROGRAM_LEAGUE_MISMATCH", 403);
       const id = randomUUID(), { code: teamCode, digest: codeDigest } = await createSchoolTeamInviteCode(db);
-      await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)", [id, data.programId, data.name, codeDigest]);
+      if (await hasTeamInviteCodeColumn(db)) {
+        await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest,invite_code) VALUES($1,$2,$3,$4,$5)", [id, data.programId, data.name, codeDigest, teamCode]);
+      } else {
+        await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)", [id, data.programId, data.name, codeDigest]);
+      }
       await db.query(`INSERT INTO public.teams(id,name,league_id,program_type,program_id)
         VALUES($1,$2,$3,'high_school',$4)`, [id, data.name, leagueId, data.programId]);
       return { saved: true, id, teamCode };
@@ -203,7 +210,11 @@ export class SchoolLeagueManagement extends StaffBase {
       await db.query("SELECT id FROM hs_onboarding.teams WHERE id=$1 FOR UPDATE", [teamId]);
       const { code, digest: codeDigest } = await createSchoolTeamInviteCode(db);
       await db.query("DELETE FROM hs_onboarding.invitations WHERE team_id=$1 AND kind='staff'", [teamId]);
-      await db.query("UPDATE hs_onboarding.teams SET code_digest=$2 WHERE id=$1", [teamId, codeDigest]);
+      if (await hasTeamInviteCodeColumn(db)) {
+        await db.query("UPDATE hs_onboarding.teams SET code_digest=$2,invite_code=$3 WHERE id=$1", [teamId, codeDigest, code]);
+      } else {
+        await db.query("UPDATE hs_onboarding.teams SET code_digest=$2 WHERE id=$1", [teamId, codeDigest]);
+      }
       return { saved: true, id: teamId, teamCode: code };
     });
   }
@@ -215,7 +226,11 @@ export class SchoolLeagueManagement extends StaffBase {
       if (data.kind === "staff") {
         const { code, digest: codeDigest } = await createSchoolTeamInviteCode(db);
         await db.query("DELETE FROM hs_onboarding.invitations WHERE team_id=$1 AND kind='staff'", [data.teamId]);
-        await db.query("UPDATE hs_onboarding.teams SET code_digest=$2 WHERE id=$1", [data.teamId, codeDigest]);
+        if (await hasTeamInviteCodeColumn(db)) {
+          await db.query("UPDATE hs_onboarding.teams SET code_digest=$2,invite_code=$3 WHERE id=$1", [data.teamId, codeDigest, code]);
+        } else {
+          await db.query("UPDATE hs_onboarding.teams SET code_digest=$2 WHERE id=$1", [data.teamId, codeDigest]);
+        }
         return { saved: true, id: data.teamId, teamCode: code };
       }
       const staged: string[] = [];

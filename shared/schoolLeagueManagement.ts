@@ -56,7 +56,7 @@ export interface SchoolLeagueWorkspace {
   league: { id: string; name: string; leagueType: "high_school" | "youth" };
   schools: { id: string; name: string; town: string; canEdit: boolean; canDelete: boolean; deleteBlockedReason?: string }[];
   programs: { id: string; name: string; town: string; status: string; schoolId: string | null }[];
-  teams: { id: string; name: string; programId: string }[];
+  teams: { id: string; name: string; programId: string; inviteCode?: string | null }[];
   staffRequests: { id: string; authId: string; name: string; role: StaffRole; school: string; teamName: string | null }[];
   parentRequests: { id: string; parentAuthId: string; firstName: string; lastName: string; teamId: string; teamName: string }[];
   events: { id: string; teamId: string; teamName: string; title: string; opponent: string; startsAt: string; status: string }[];

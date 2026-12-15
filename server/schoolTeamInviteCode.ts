@@ -4,6 +4,15 @@ import type { ParentSql } from "./highSchoolParentSecurity";
 
 const digest = (code: string) => createHash("sha256").update(code).digest("hex");
 
+export async function hasTeamInviteCodeColumn(db: Pick<ParentSql, "query">) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM information_schema.columns
+      WHERE table_schema='hs_onboarding' AND table_name='teams' AND column_name='invite_code'
+      LIMIT 1`,
+  );
+  return rows.length > 0;
+}
+
 /**
  * Generate a short code unique across reusable team codes and short-lived
  * staff invitations. The transaction lock prevents concurrent generators from

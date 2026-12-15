@@ -2,6 +2,7 @@ import { z } from "zod";
 import { schoolDeleteInput, schoolUpdateInput, type SchoolDeletionPreview } from "../shared/schoolLeagueManagement";
 import { OnboardingError, type OnboardingActor } from "./highSchoolOnboarding";
 import type { ParentTransaction } from "./highSchoolParentSecurity";
+import { hasTeamInviteCodeColumn } from "./schoolTeamInviteCode";
 
 export async function requireSchoolStructure(db: ParentTransaction) {
   const { rows } = await db.query(`SELECT count(*)::int AS n FROM information_schema.columns
@@ -99,7 +100,12 @@ export async function deactivateSchoolStructure(db: ParentTransaction, programId
   await db.query("DELETE FROM hs_onboarding.staff_dispatch WHERE team_id=ANY($1::uuid[]) AND delivered_at IS NULL",[teamIds]);
   if((await db.query("SELECT to_regclass('hs_onboarding.eligibility_alerts') AS installed")).rows[0]?.installed)
     await db.query("UPDATE hs_onboarding.eligibility_alerts SET cancelled_at=coalesce(cancelled_at,now()) WHERE team_id=ANY($1::uuid[])",[teamIds]);
-  await db.query(`UPDATE hs_onboarding.teams SET deleted_at=now(),code_digest='deleted:'||id::text
-    WHERE id=ANY($1::uuid[])`,[teamIds]);
+  if (await hasTeamInviteCodeColumn(db)) {
+    await db.query(`UPDATE hs_onboarding.teams SET deleted_at=now(),code_digest='deleted:'||id::text,invite_code=NULL
+      WHERE id=ANY($1::uuid[])`,[teamIds]);
+  } else {
+    await db.query(`UPDATE hs_onboarding.teams SET deleted_at=now(),code_digest='deleted:'||id::text
+      WHERE id=ANY($1::uuid[])`,[teamIds]);
+  }
   await db.query("UPDATE hs_onboarding.programs SET deleted_at=now(),status='pending' WHERE id=ANY($1::uuid[])",[programIds]);
 }

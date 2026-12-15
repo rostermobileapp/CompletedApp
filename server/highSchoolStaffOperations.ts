@@ -6,7 +6,7 @@ import { StaffBase, staffFail, staffName, uuid, type StaffScope } from "./highSc
 import { rosterImportRow } from "./highSchoolStaffImports";
 import { staffRoles } from "../shared/highSchoolStaff";
 import { SchoolPlayerEligibilityService } from "./schoolPlayerEligibility";
-import { createSchoolTeamInviteCode } from "./schoolTeamInviteCode";
+import { createSchoolTeamInviteCode, hasTeamInviteCodeColumn } from "./schoolTeamInviteCode";
 
 export class HighSchoolStaffOperations extends StaffBase {
   async eligibility(actor: OnboardingActor, teamId: string) {
@@ -190,8 +190,13 @@ export class HighSchoolStaffOperations extends StaffBase {
         const initialId = randomUUID();
         const inviteCode = await createSchoolTeamInviteCode(db);
         const programName = (await db.query("SELECT name FROM hs_onboarding.programs WHERE id=$1", [row.program_id])).rows[0].name;
-        await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)",
-          [initialId, row.program_id, `${programName} Varsity`, inviteCode.digest]);
+        if (await hasTeamInviteCodeColumn(db)) {
+          await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest,invite_code) VALUES($1,$2,$3,$4,$5)",
+            [initialId, row.program_id, `${programName} Varsity`, inviteCode.digest, inviteCode.code]);
+        } else {
+          await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)",
+            [initialId, row.program_id, `${programName} Varsity`, inviteCode.digest]);
+        }
         if (row.role !== "athletic_director") {
           row.team_id = initialId;
           await db.query("UPDATE hs_onboarding.staff_requests SET team_id=$2 WHERE id=$1", [id, initialId]);
@@ -235,8 +240,13 @@ export class HighSchoolStaffOperations extends StaffBase {
       // New teams inherit the already-canonical ADs, not requested/draft roles.
       const ads = (await db.query(`SELECT DISTINCT m.user_id FROM public.team_memberships m JOIN public.teams t ON t.id=m.team_id
         WHERE t.program_id=$1 AND t.program_type='high_school' AND m.role='athletic_director' AND m.status='approved'`, [scope.programId])).rows;
-      await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)",
-        [id, scope.programId, name, inviteCode.digest]);
+      if (await hasTeamInviteCodeColumn(db)) {
+        await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest,invite_code) VALUES($1,$2,$3,$4,$5)",
+          [id, scope.programId, name, inviteCode.digest, inviteCode.code]);
+      } else {
+        await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)",
+          [id, scope.programId, name, inviteCode.digest]);
+      }
       await this.canonicalTeam(db, { id, name, program_id: scope.programId });
       for (const ad of ads) await this.canonicalStaff(db, ad.user_id, id, "athletic_director");
       await this.audit(db, actor, scope, "program_team_created", id);

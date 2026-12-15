@@ -318,29 +318,39 @@ function StepContent({
           {workspace.teams.map(team => {
             const program = workspace.programs.find(item => item.id === team.programId);
             const school = program ? programSchool(program.id) : undefined;
-             const code = visibleTeamCodes[team.id];
+            const code = visibleTeamCodes[team.id] ?? team.inviteCode ?? null;
             return <li key={team.id} className="py-3 first:pt-0 last:pb-0">
-              <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{team.name}</span><span className="text-sm text-muted-foreground">{school ? `${school.name} / ` : "Unlinked school / "}{program?.name || "Program"}</span></div>
-               <button className={`${secondaryButton} mt-2`} type="button" disabled={isPending} onClick={() => {
-                 if (!window.confirm(`Generate a new permanent code for ${team.name}? This immediately disables its current code.`)) return;
-                 void runAction(`/teams/${encodeURIComponent(team.id)}/invite-code`, {}, "Team code generated. The previous code no longer works.", onTeamCreated);
-               }}>Generate or replace team code</button>
-               {code && <div className="mt-3 max-w-xl rounded-lg border border-primary/25 bg-primary/5 p-3" data-testid={`team-invite-code-${team.id}`}>
-                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Invite code for {team.name}</p>
-                 <code className="mt-2 block rounded-md bg-background p-3 font-mono text-sm tracking-wider">{code}</code>
-                 <div className="mt-2 flex flex-wrap items-center gap-3">
-                   <button className={secondaryButton} type="button" onClick={async () => {
-                     try {
-                       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(code);
-                       else window.prompt(`Copy the invite code for ${team.name}:`, code);
-                       setCopiedTeamCodeId(team.id);
-                     } catch {
-                       window.prompt(`Copy the invite code for ${team.name}:`, code);
-                     }
-                   }}>{copiedTeamCodeId === team.id ? "Copied" : "Copy code"}</button>
-                   <p className="text-xs text-muted-foreground">This code does not expire. It stays visible here until you leave or reload this screen, so copy and share it now. Requests still need approval; replacing it disables the previous code.</p>
-                 </div>
-               </div>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{team.name}</span>
+                  {code ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-foreground" data-testid={`team-invite-code-${team.id}`}>
+                      <span className="text-muted-foreground">Code:</span>
+                      <code className="font-mono font-semibold tracking-wider">{code}</code>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">No saved code yet</span>
+                  )}
+                </div>
+                <span className="text-sm text-muted-foreground">{school ? `${school.name} / ` : "Unlinked school / "}{program?.name || "Program"}</span>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {code && (
+                  <button className={secondaryButton} type="button" onClick={async () => {
+                    try {
+                      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(code);
+                      else window.prompt(`Copy the invite code for ${team.name}:`, code);
+                      setCopiedTeamCodeId(team.id);
+                    } catch {
+                      window.prompt(`Copy the invite code for ${team.name}:`, code);
+                    }
+                  }}>{copiedTeamCodeId === team.id ? "Copied" : "Copy code"}</button>
+                )}
+                <button className={secondaryButton} type="button" disabled={isPending} onClick={() => {
+                  if (!window.confirm(`Generate a new permanent code for ${team.name}? This immediately disables its current code.`)) return;
+                  void runAction(`/teams/${encodeURIComponent(team.id)}/invite-code`, {}, "Team code generated. The previous code no longer works.", onTeamCreated);
+                }}>{code ? "Replace team code" : "Generate team code"}</button>
+              </div>
               <SchoolStructureDeleteControl leagueId={workspace.league.id} kind="team" id={team.id}
                 name={team.name} isPending={isPending} runAction={runAction}/>
             </li>;

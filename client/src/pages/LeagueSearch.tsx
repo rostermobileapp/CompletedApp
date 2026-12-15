@@ -35,7 +35,7 @@ export default function LeagueSearch() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const inviteCode = normalizeSchoolInviteCode(search);
-  const submitSearch = () => setCommittedSearch(inviteCode ? '' : search.trim());
+  const submitSearch = () => setCommittedSearch(search.trim());
 
   const { data: leagues, isLoading, error } = useQuery({
     queryKey: ['/api/leagues', { sport: 'hockey', search: committedSearch }],
@@ -51,7 +51,7 @@ export default function LeagueSearch() {
       }
       return response.json();
     },
-    enabled: committedSearch.trim().length > 0 && !normalizeSchoolInviteCode(committedSearch),
+    enabled: committedSearch.trim().length > 0,
   });
 
   const joinLeagueMutation = useMutation({
@@ -134,30 +134,37 @@ export default function LeagueSearch() {
       
       {/* League List */}
       <div className="flex-1 px-6">
-        {inviteCode ? <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="school-invite-code-action">
-          <p className="text-sm font-medium">High School and Youth team codes do not appear in public league search results.</p>
-          <p className="mt-1 text-sm text-muted-foreground">Continue with this code to request access to the team. A coach must approve player requests.</p>
-          <button type="button" className="mt-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" onClick={() => navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(inviteCode)}`)}>
-            Continue with code {inviteCode}
-          </button>
-        </div> : committedSearch.trim().length === 0 ? (
-          // No search performed yet - show initial message
-          <div className="text-center py-12" data-testid="initial-search-message">
-            <Search className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
-            <h3 className="text-lg font-semibold mb-2">Search for Leagues</h3>
-            <p className="text-muted-foreground">
-              Enter a league name, location, ID, or a 6-character team code
-            </p>
+        {inviteCode && (
+          <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="school-invite-code-action">
+            <p className="text-sm font-medium">High School and Youth team codes do not appear in public league search results.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Continue with this code to request access to the team. A coach must approve player requests.</p>
+            <button type="button" className="mt-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" onClick={() => navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(inviteCode)}`)}>
+              Continue with code {inviteCode}
+            </button>
           </div>
+        )}
+        {committedSearch.trim().length === 0 ? (
+          inviteCode ? null : (
+            // No search performed yet - show initial message
+            <div className="text-center py-12" data-testid="initial-search-message">
+              <Search className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
+              <h3 className="text-lg font-semibold mb-2">Search for Leagues</h3>
+              <p className="text-muted-foreground">
+                Enter a league name, location, ID, or a 6-character team code
+              </p>
+            </div>
+          )
         ) : isLoading ? (
-          // Searching - show loading state
-          <div className="space-y-4" data-testid="loading-leagues">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="bg-card rounded-xl border border-[hsl(var(--hairline))] shadow-[var(--elev-rest)] p-4 animate-pulse">
-                <div className="h-20 bg-muted rounded"></div>
-              </div>
-            ))}
-          </div>
+          inviteCode ? null : (
+            // Searching - show loading state
+            <div className="space-y-4" data-testid="loading-leagues">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="bg-card rounded-xl border border-[hsl(var(--hairline))] shadow-[var(--elev-rest)] p-4 animate-pulse">
+                  <div className="h-20 bg-muted rounded"></div>
+                </div>
+              ))}
+            </div>
+          )
         ) : leagues && leagues.length > 0 ? (
           // Search results found - show leagues
           <div className="space-y-4">
@@ -205,7 +212,7 @@ export default function LeagueSearch() {
               </div>
             ))}
           </div>
-        ) : (
+        ) : inviteCode ? null : (
           // Search performed but no results found
           <div className="text-center py-12" data-testid="empty-leagues">
             <Search className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
