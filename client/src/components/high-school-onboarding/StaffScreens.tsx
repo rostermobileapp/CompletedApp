@@ -45,8 +45,8 @@ export function StaffInvitationScreen({ invitation, setInvitation, onBack, onCon
     action={<button className="hsy-primary" disabled={!invitation.trim() || busy} onClick={onContinue}>Use invitation</button>}>
     <section className="hsy-content"><h1>Join with an invitation</h1>
       <p className="hsy-subtitle">High School and Youth teams are invite-only. Ask your head coach, athletic director or league admin for an invitation.</p>
-      <Field label="Invitation code" value={invitation} onChange={setInvitation} placeholder="Enter your invitation code"/>
-      <div className="hsy-card tint" style={{marginTop:18}}>Your invitation must match your account. Team IDs and school searches cannot be used to request access.</div>
+      <Field label="Invitation code" value={invitation} onChange={setInvitation} placeholder="Enter the 6-character code"/>
+      <div className="hsy-card tint" style={{marginTop:18}}>New staff codes are six characters. Your code must match your invited email. Team IDs and school searches cannot be used to request access.</div>
       {onAddSchool && <button className="hsy-secondary" style={{width:"100%",marginTop:20}} onClick={onAddSchool}>Set up a new school</button>}
     </section>
   </ScreenFrame>;

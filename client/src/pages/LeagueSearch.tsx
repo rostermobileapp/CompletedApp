@@ -6,6 +6,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useLocation } from 'wouter';
 import { apiRequest } from '@/lib/queryClient';
 import { isUnauthorizedError } from '@/lib/authUtils';
+import { normalizeSchoolInviteCode } from '@shared/highSchoolInvitationCode';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,6 +34,7 @@ export default function LeagueSearch() {
   const { toast } = useToast();
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
+  const inviteCode = normalizeSchoolInviteCode(committedSearch);
 
   const { data: leagues, isLoading, error } = useQuery({
     queryKey: ['/api/leagues', { sport: 'hockey', search: committedSearch }],
@@ -111,7 +113,7 @@ export default function LeagueSearch() {
         <div className="flex gap-2 mb-4">
           <input 
             type="text" 
-            placeholder="Search leagues..." 
+            placeholder="League name, location, ID, or invite code"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') setCommittedSearch(search.trim()); }}
@@ -131,13 +133,19 @@ export default function LeagueSearch() {
       
       {/* League List */}
       <div className="flex-1 px-6">
+        {inviteCode && <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="school-invite-code-action">
+          <p className="text-sm font-medium">This looks like a High School or Youth staff invite code.</p>
+          <button type="button" className="mt-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" onClick={() => navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(inviteCode)}`)}>
+            Continue with invite code
+          </button>
+        </div>}
         {committedSearch.trim().length === 0 ? (
           // No search performed yet - show initial message
           <div className="text-center py-12" data-testid="initial-search-message">
             <Search className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
             <h3 className="text-lg font-semibold mb-2">Search for Leagues</h3>
             <p className="text-muted-foreground">
-              Enter a league name, location, or ID and press FIND
+              Enter a league name, location, ID, or a 6-character invite code
             </p>
           </div>
         ) : isLoading ? (

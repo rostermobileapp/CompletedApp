@@ -21,6 +21,7 @@ import { ScreenFrame } from "@/components/high-school-onboarding/shared";
 import { StaffSchoolRequestScreen, type SchoolRequest } from "@/components/high-school-onboarding/StaffSchoolRequestScreen";
 import { ProfileScreen, type HsProfileDraft } from "@/components/high-school-onboarding/ProfileScreen";
 import { ReferralScreen } from "@/components/high-school-onboarding/ReferralScreen";
+import { normalizeSchoolInviteCode } from "@shared/highSchoolInvitationCode";
 
 const API="/api/high-school/onboarding";
 export type RequestFn=(method:string,path:string,body?:unknown)=>Promise<any>;
@@ -43,7 +44,7 @@ export default function HighSchoolYouthOnboarding({request=realRequest,authentic
   const [schoolLeagues,setSchoolLeagues]=useState<Array<{id:string;name:string}>>([]);
   const [schoolRequest,setSchoolRequest]=useState<SchoolRequest>({name:"",town:"",programName:"Hockey",leagueId:""});
   const [players,setPlayers]=useState<ParentPlayer[]>([newPlayer()]); const [consentIndex,setConsentIndex]=useState(0); const [guardian,setGuardian]=useState(false);
-  const [entry,setEntry]=useState(""); const [imported,setImported]=useState(false); const [children,setChildren]=useState<any[]>([]);
+  const [entry,setEntry]=useState(()=>{const value=new URLSearchParams(window.location.search).get("inviteCode")??"";return normalizeSchoolInviteCode(value)??value.trim();}); const [imported,setImported]=useState(false); const [children,setChildren]=useState<any[]>([]);
   const [matchedInvitation,setMatchedInvitation]=useState("");
   const [activationAvailable,setActivationAvailable]=useState(false);
   const [codeInfo,setCodeInfo]=useState<any>(); const [requests,setRequests]=useState<any[]>([]);

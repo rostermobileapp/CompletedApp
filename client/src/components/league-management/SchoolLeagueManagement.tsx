@@ -207,10 +207,10 @@ export default function SchoolLeagueManagement({ leagueId }: { leagueId: string 
         </button>)}
       </nav>
       {oneTime && (oneTime.invitation || oneTime.teamCode) && <section className="mt-5 rounded-lg border border-border bg-muted p-4">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{oneTime.teamCode ? "Team invite code (shown once)" : "One-time invitation"}</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{oneTime.teamCode ? "Team invite code (shown once)" : inviteKind === "staff" ? "Six-character staff invitation code (shown once)" : "Parent invitation token (shown once)"}</p>
         <code className="mt-2 block break-all rounded-md bg-background p-3 font-mono text-sm">{oneTime.invitation || oneTime.teamCode}</code>
         {oneTime.recipientEmail && <p className="mt-2 text-xs text-muted-foreground">For {oneTime.recipientEmail}{oneTime.expiresAt ? ` · expires ${formatDate(oneTime.expiresAt)}` : ""}</p>}
-        <p className="mt-2 text-sm text-muted-foreground">Copy and share this code yourself. RosterHockey has not emailed it. A team invite code is not a child-device setup code.</p>
+        <p className="mt-2 text-sm text-muted-foreground">{inviteKind === "staff" ? "Share this code with the invited person. They can enter it from Find a League or Find a Team. It is still limited to the invited email and expires after 7 days." : "Share this parent invitation token with the invited person. It remains limited to the invited email and expires after 7 days."} Team invite codes and child-device setup codes are separate.</p>
         <button className={`${secondaryButton} mt-3`} onClick={() => void copyInvitation()}>{copied ? "Copied" : "Copy code"}</button>
       </section>}
 

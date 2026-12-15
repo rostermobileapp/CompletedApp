@@ -3,11 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Search, Users } from 'lucide-react';
 import { useLocation } from 'wouter';
 import { apiRequest, getImageUrl } from '@/lib/queryClient';
+import { normalizeSchoolInviteCode } from '@shared/highSchoolInvitationCode';
 
 export default function TeamSearch() {
   const [search, setSearch] = useState('');
   const [committedSearch, setCommittedSearch] = useState('');
   const [, navigate] = useLocation();
+  const inviteCode = normalizeSchoolInviteCode(committedSearch);
 
   const { data: teams, isLoading } = useQuery({
     queryKey: ['/api/teams/search', { search: committedSearch }],
@@ -41,7 +43,7 @@ export default function TeamSearch() {
         <div className="flex gap-2 mb-4">
           <input 
             type="text" 
-            placeholder="Search by team ID..." 
+            placeholder="Team ID or 6-character invite code..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') setCommittedSearch(search.trim()); }}
@@ -61,12 +63,18 @@ export default function TeamSearch() {
       
       {/* Team List */}
       <div className="flex-1 px-6">
+        {inviteCode && <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="school-invite-code-action">
+          <p className="text-sm font-medium">This looks like a High School or Youth staff invite code.</p>
+          <button type="button" className="mt-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" onClick={() => navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(inviteCode)}`)}>
+            Continue with invite code
+          </button>
+        </div>}
         {committedSearch.trim().length === 0 ? (
           <div className="text-center py-12" data-testid="initial-search-message">
             <Users className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
             <h3 className="text-lg font-semibold mb-2">Search for Teams</h3>
             <p className="text-muted-foreground">
-              Enter a team ID and press FIND
+              Enter a team ID or a 6-character invite code and press FIND
             </p>
           </div>
         ) : isLoading ? (

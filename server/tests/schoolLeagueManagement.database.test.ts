@@ -131,7 +131,7 @@ test("school league owner manages real teams and invitations without acquiring a
     await t.test("recipient-bound coach code redeems into a pending request, then requires this league owner", async () => {
       const intake = new HighSchoolOnboarding(pool, new HighSchoolParentSecurity(pool));intake.staffDecisions = f.staff;
       const invite = await service.invitation(a.league, leagueId, { kind: "staff", email: a.applicant.email, teamId: team.id, role: "head_coach" });
-      assert.equal(invite.delivery, "manual");assert.ok(invite.invitation);
+      assert.equal(invite.delivery, "manual");assert.match(invite.invitation, /^[A-HJ-NP-Z2-9]{6}$/);
       await intake.choose(a.applicant, { path: "staff" });
       const state = await intake.state(a.applicant);
       await intake.lookup(a.applicant, invite.invitation, state.revision);

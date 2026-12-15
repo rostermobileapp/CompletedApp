@@ -14,6 +14,7 @@ import { StaffBase } from "./highSchoolStaffBase";
 import { SchoolPlayerEligibilityService } from "./schoolPlayerEligibility";
 import { deleteSchool, requireSchoolStructure, schoolDeletionPreview, updateSchool } from "./schoolStructureManagement";
 import { deleteProgramOrTeam, structureDeletionPreview } from "./schoolProgramTeamDeletion";
+import { generateSchoolInviteCode } from "./highSchoolInvitationCode";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const decision = z.object({ approve: z.boolean() }).strict();
@@ -209,10 +210,17 @@ export class SchoolLeagueManagement extends StaffBase {
         [randomUUID(), data.teamId, source, player.firstName, player.lastName, player.gradYear, player.position, player.jerseyNumber])).rows;
         staged.push(saved.id);
       }
-      const invitation = randomBytes(32).toString("base64url"), expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
-      await db.query(`INSERT INTO hs_onboarding.invitations(token_digest,team_id,kind,recipient_email,staff_role,staged_ids,created_by,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [digest(invitation), data.teamId, data.kind, data.email,
-        data.kind === "staff" ? data.role : null, staged, actor.authId, expiresAt]);
+      const expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
+      let invitation = "";
+      for (let attempt = 0; attempt < 10 && !invitation; attempt++) {
+        const candidate = data.kind === "staff" ? generateSchoolInviteCode() : randomBytes(32).toString("base64url");
+        const inserted = await db.query(`INSERT INTO hs_onboarding.invitations(token_digest,team_id,kind,recipient_email,staff_role,staged_ids,created_by,expires_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(token_digest) DO NOTHING RETURNING token_digest`,
+        [digest(candidate), data.teamId, data.kind, data.email,
+          data.kind === "staff" ? data.role : null, staged, actor.authId, expiresAt]);
+        if (inserted.rows.length) invitation = candidate;
+      }
+      if (!invitation) throw new OnboardingError("INVITATION_CODE_GENERATION_FAILED", 503);
       return { saved: true, invitation, recipientEmail: data.email, expiresAt, delivery: "manual" as const };
     });
   }

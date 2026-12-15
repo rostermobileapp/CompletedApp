@@ -5,6 +5,7 @@ import { HighSchoolParentSecurity, ParentSecurityError, parentDigest, type Paren
 import { requireProductionOnboardingTester } from "./productionOnboardingTests";
 import { independentChildSetupInstalled, saveIndependentChildProfiles } from "./highSchoolFamilyProfiles";
 import { schoolProgramPresentation } from "./schoolProgramPresentation";
+import { normalizeSchoolInvitationToken } from "../shared/highSchoolInvitationCode";
 
 export class OnboardingError extends Error {
   constructor(public code: string, public status = 400) { super(code); }
@@ -212,7 +213,7 @@ export class HighSchoolOnboarding {
     return {...row,players};
   }
   async lookup(actor: OnboardingActor, token: unknown, revision: number, grant?: string) {
-    const text=z.string().regex(/^[A-Za-z0-9_-]{32,128}$/).parse(token);
+    const text=normalizeSchoolInvitationToken(token) ?? fail("INVALID_INVITATION");
     return this.tx(async tx=>{
       await this.active(actor,tx); this.fixture(actor);
       await tx.query("SELECT id FROM auth.users WHERE id=$1 FOR UPDATE", [actor.authId]);
@@ -282,7 +283,8 @@ export class HighSchoolOnboarding {
       if(payload.kind!=="parent") throw new OnboardingError("INVALID_DRAFT");
       let teamId:string, stagedIds:string[]=[];
       if(data.invitation){
-        const digest=parentDigest(data.invitation);
+        const normalized=normalizeSchoolInvitationToken(data.invitation) ?? fail("INVALID_INVITATION");
+        const digest=parentDigest(normalized);
         if(flow.draft.invitationDigest!==digest) fail("LOOK_UP_INVITATION_FIRST");
         const invitation=await this.invite(tx,actor,digest,"parent");
         teamId=invitation.team_id;stagedIds=invitation.staged_ids;
