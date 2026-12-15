@@ -14,7 +14,7 @@ import { StaffBase } from "./highSchoolStaffBase";
 import { SchoolPlayerEligibilityService } from "./schoolPlayerEligibility";
 import { deleteSchool, requireSchoolStructure, schoolDeletionPreview, updateSchool } from "./schoolStructureManagement";
 import { deleteProgramOrTeam, structureDeletionPreview } from "./schoolProgramTeamDeletion";
-import { generateSchoolInviteCode } from "./highSchoolInvitationCode";
+import { createSchoolTeamInviteCode } from "./schoolTeamInviteCode";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const decision = z.object({ approve: z.boolean() }).strict();
@@ -189,11 +189,21 @@ export class SchoolLeagueManagement extends StaffBase {
       await this.owner(db, actor, leagueId);
       if (!(await db.query("SELECT 1 FROM hs_onboarding.programs WHERE id=$1 AND league_id=$2 AND status='approved' FOR UPDATE", [data.programId, leagueId])).rows.length)
         throw new OnboardingError("PROGRAM_LEAGUE_MISMATCH", 403);
-      const id = randomUUID(), teamCode = randomBytes(8).toString("hex").toUpperCase();
-      await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)", [id, data.programId, data.name, digest(teamCode)]);
+      const id = randomUUID(), { code: teamCode, digest: codeDigest } = await createSchoolTeamInviteCode(db);
+      await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)", [id, data.programId, data.name, codeDigest]);
       await db.query(`INSERT INTO public.teams(id,name,league_id,program_type,program_id)
         VALUES($1,$2,$3,'high_school',$4)`, [id, data.name, leagueId, data.programId]);
       return { saved: true, id, teamCode };
+    });
+  }
+  async rotateTeamCode(actor: OnboardingActor, leagueId: string, teamId: string) {
+    return this.transaction(async db => {
+      await this.owner(db, actor, leagueId);
+      await this.target(db, leagueId, teamId);
+      await db.query("SELECT id FROM hs_onboarding.teams WHERE id=$1 FOR UPDATE", [teamId]);
+      const { code, digest: codeDigest } = await createSchoolTeamInviteCode(db);
+      await db.query("UPDATE hs_onboarding.teams SET code_digest=$2 WHERE id=$1", [teamId, codeDigest]);
+      return { saved: true, id: teamId, teamCode: code };
     });
   }
   async invitation(actor: OnboardingActor, leagueId: string, input: unknown) {
@@ -213,7 +223,9 @@ export class SchoolLeagueManagement extends StaffBase {
       const expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
       let invitation = "";
       for (let attempt = 0; attempt < 10 && !invitation; attempt++) {
-        const candidate = data.kind === "staff" ? generateSchoolInviteCode() : randomBytes(32).toString("base64url");
+        const candidate = data.kind === "staff"
+          ? (await createSchoolTeamInviteCode(db)).code
+          : randomBytes(32).toString("base64url");
         const inserted = await db.query(`INSERT INTO hs_onboarding.invitations(token_digest,team_id,kind,recipient_email,staff_role,staged_ids,created_by,expires_at)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(token_digest) DO NOTHING RETURNING token_digest`,
         [digest(candidate), data.teamId, data.kind, data.email,

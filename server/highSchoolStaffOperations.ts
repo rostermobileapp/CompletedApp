@@ -6,6 +6,7 @@ import { StaffBase, staffFail, staffName, uuid, type StaffScope } from "./highSc
 import { rosterImportRow } from "./highSchoolStaffImports";
 import { staffRoles } from "../shared/highSchoolStaff";
 import { SchoolPlayerEligibilityService } from "./schoolPlayerEligibility";
+import { createSchoolTeamInviteCode } from "./schoolTeamInviteCode";
 
 export class HighSchoolStaffOperations extends StaffBase {
   async eligibility(actor: OnboardingActor, teamId: string) {
@@ -187,9 +188,10 @@ export class HighSchoolStaffOperations extends StaffBase {
       if (!row.team_id && !(await db.query("SELECT 1 FROM hs_onboarding.teams WHERE program_id=$1", [row.program_id])).rows.length) {
         if (!league) staffFail("LEAGUE_APPROVAL_REQUIRED", 403);
         const initialId = randomUUID();
+        const inviteCode = await createSchoolTeamInviteCode(db);
         const programName = (await db.query("SELECT name FROM hs_onboarding.programs WHERE id=$1", [row.program_id])).rows[0].name;
         await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)",
-          [initialId, row.program_id, `${programName} Varsity`, createHash("sha256").update(randomUUID()).digest("hex")]);
+          [initialId, row.program_id, `${programName} Varsity`, inviteCode.digest]);
         if (row.role !== "athletic_director") {
           row.team_id = initialId;
           await db.query("UPDATE hs_onboarding.staff_requests SET team_id=$2 WHERE id=$1", [id, initialId]);
@@ -229,15 +231,16 @@ export class HighSchoolStaffOperations extends StaffBase {
     const { name } = z.object({ name: staffName }).strict().parse(input);
     return this.withScope(actor, teamId, async (db, scope) => {
       this.ad(scope); const id = randomUUID();
+      const inviteCode = await createSchoolTeamInviteCode(db);
       // New teams inherit the already-canonical ADs, not requested/draft roles.
       const ads = (await db.query(`SELECT DISTINCT m.user_id FROM public.team_memberships m JOIN public.teams t ON t.id=m.team_id
         WHERE t.program_id=$1 AND t.program_type='high_school' AND m.role='athletic_director' AND m.status='approved'`, [scope.programId])).rows;
       await db.query("INSERT INTO hs_onboarding.teams(id,program_id,name,code_digest) VALUES($1,$2,$3,$4)",
-        [id, scope.programId, name, createHash("sha256").update(randomUUID()).digest("hex")]);
+        [id, scope.programId, name, inviteCode.digest]);
       await this.canonicalTeam(db, { id, name, program_id: scope.programId });
       for (const ad of ads) await this.canonicalStaff(db, ad.user_id, id, "athletic_director");
       await this.audit(db, actor, scope, "program_team_created", id);
-      return { saved: true, id };
+      return { saved: true, id, teamCode: inviteCode.code };
     });
   }
   async revoke(actor: OnboardingActor, teamId: string, id: string) {

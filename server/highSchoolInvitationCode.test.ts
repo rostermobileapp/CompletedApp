@@ -20,6 +20,8 @@ test("generates six uppercase alphanumeric characters from the readable alphabet
 test("accepts short codes without case sensitivity and keeps legacy links usable", () => {
   assert.equal(isSchoolInviteCode("a2b3c4"), true);
   assert.equal(normalizeSchoolInviteCode(" a2b3c4 "), "A2B3C4");
+  assert.equal(normalizeSchoolInviteCode("a1b2c3d4e5f60718"), "A1B2C3D4E5F60718");
+  assert.equal(normalizeSchoolInvitationToken("a1b2c3d4e5f60718"), "A1B2C3D4E5F60718");
   assert.equal(normalizeSchoolInvitationToken("a2b3c4"), "A2B3C4");
   assert.equal(normalizeSchoolInvitationToken("O2B3C4"), null);
   assert.equal(normalizeSchoolInvitationToken("T12345"), null);

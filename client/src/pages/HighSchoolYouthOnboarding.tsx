@@ -237,7 +237,9 @@ export default function HighSchoolYouthOnboarding({request=realRequest,authentic
       await refresh();
     }
     await progress("parent_plan");setView("parent-plan");
-    if(invitation)setMessage("Invitation-backed player requests were submitted. Team access is still pending coverage and approval.");
+    setMessage(invitation
+      ?"Invitation-backed player requests were submitted. Team access is still pending coverage and coach approval."
+      :"Player requests were submitted. A coach must approve them before the team can be accessed.");
   });
   const loadChildren=async()=>{const data=await request("GET",`${API}/children`);setChildren(data.children??[]);setActivationAvailable(data.activationAvailable===true);};
   const createChildCode=(childId:string)=>void run(async()=>{

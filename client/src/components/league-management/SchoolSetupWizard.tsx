@@ -43,7 +43,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 function StepContent({
-  step, direction, workspace, isPending, runAction, onStep, onTeamCreated, teamInviteCode, onReloadSchool,
+  step, direction, workspace, isPending, runAction, onStep, onTeamCreated, teamInvite, onReloadSchool,
 }: {
   step: Step;
   direction: Direction;
@@ -52,7 +52,7 @@ function StepContent({
   runAction: ActionRunner;
   onStep: (step: Step) => void;
   onTeamCreated: (result: SchoolLeagueActionResult) => void;
-  teamInviteCode: string;
+  teamInvite: { id: string; code: string } | null;
   onReloadSchool: (schoolId: string) => Promise<SchoolEditValues>;
 }) {
   const schools = workspace.schools as WorkspaceSchool[];
@@ -312,17 +312,17 @@ function StepContent({
               <button className={primaryButton} type="submit" disabled={isPending || !teamProgramId || !teamName.trim()}>Add team</button>
             </form>}
         {teamSchoolId && !teamPrograms.length && <p className="mt-3 text-sm text-muted-foreground">No linked programs for this school. Add or repair a program in the Program step. <button className="font-medium text-primary underline underline-offset-2" type="button" onClick={() => onStep("program")}>Go to Program step</button></p>}
-        {teamInviteCode && <div className="mt-4 rounded-lg border border-border bg-muted p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Team invite code · shown once</p>
-          <code className="mt-2 block break-all rounded-md bg-background p-3 font-mono text-sm">{teamInviteCode}</code>
-          <p className="mt-2 text-sm text-muted-foreground">Copy and share this code yourself. RosterHockey has not emailed it.</p>
+        {teamInvite && <div className="mt-4 rounded-lg border border-border bg-muted p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Permanent team code · {workspace.teams.find(team => team.id === teamInvite.id)?.name ?? "Team"}</p>
+          <code className="mt-2 block break-all rounded-md bg-background p-3 font-mono text-sm">{teamInvite.code}</code>
+          <p className="mt-2 text-sm text-muted-foreground">This six-character code does not expire. Parents can request players and staff can request a role with it. Player and staff access still requires approval. Replacing the code disables the old one.</p>
           <button className={`${secondaryButton} mt-3`} type="button" onClick={async () => {
             try {
-              if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(teamInviteCode);
-              else window.prompt("Copy this code to share it manually:", teamInviteCode);
+              if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(teamInvite.code);
+              else window.prompt("Copy this code to share it manually:", teamInvite.code);
               setTeamCodeCopied(true);
             } catch {
-              window.prompt("Copy this code to share it manually:", teamInviteCode);
+              window.prompt("Copy this code to share it manually:", teamInvite.code);
             }
           }}>{teamCodeCopied ? "Copied" : "Copy code"}</button>
         </div>}
@@ -335,6 +335,10 @@ function StepContent({
             const school = program ? programSchool(program.id) : undefined;
             return <li key={team.id} className="py-3 first:pt-0 last:pb-0">
               <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{team.name}</span><span className="text-sm text-muted-foreground">{school ? `${school.name} / ` : "Unlinked school / "}{program?.name || "Program"}</span></div>
+               <button className={`${secondaryButton} mt-2`} type="button" disabled={isPending} onClick={() => {
+                 if (!window.confirm(`Generate a new permanent code for ${team.name}? This immediately disables its current code.`)) return;
+                 void runAction(`/teams/${encodeURIComponent(team.id)}/invite-code`, {}, "Team code generated. The previous code no longer works.", onTeamCreated);
+               }}>Generate or replace team code</button>
               <SchoolStructureDeleteControl leagueId={workspace.league.id} kind="team" id={team.id}
                 name={team.name} isPending={isPending} runAction={runAction}/>
             </li>;
@@ -346,13 +350,13 @@ function StepContent({
 }
 
 export function SchoolSetupWizard({
-  workspace, isPending, runAction, onReloadSchool, teamInviteCode, onTeamCreated,
+  workspace, isPending, runAction, onReloadSchool, teamInvite, onTeamCreated,
 }: {
   workspace: SchoolLeagueWorkspace;
   isPending: boolean;
   runAction: ActionRunner;
   onReloadSchool: (schoolId: string) => Promise<SchoolEditValues>;
-  teamInviteCode: string;
+  teamInvite: { id: string; code: string } | null;
   onTeamCreated: (result: SchoolLeagueActionResult) => void;
 }) {
   const [selectedStep, setSelectedStep] = useState<Step>("school");
@@ -408,7 +412,7 @@ export function SchoolSetupWizard({
           runAction={runAction}
           onStep={chooseStep}
           onTeamCreated={onTeamCreated}
-          teamInviteCode={selectedStep === "team" ? teamInviteCode : ""}
+          teamInvite={selectedStep === "team" ? teamInvite : null}
           onReloadSchool={onReloadSchool}
         />
       </AnimatePresence>

@@ -422,6 +422,7 @@ function MoreView({ actorId, data, role, canManage, canManageProgram, canCreateP
   const [settings, setSettings] = useState({ name: data.team.name, rink: data.team.rink, address: data.team.address });
   const [invite, setInvite] = useState({ email: "", role: "assistant_coach" as "assistant_coach" | "team_manager" });
   const [newTeam, setNewTeam] = useState("");
+  const [newTeamCode, setNewTeamCode] = useState("");
   const [payment, setPayment] = useState({ title: "", amount: "", recipientIds: [] as string[] });
   const [confirmMembership, setConfirmMembership] = useState<string | null>(null);
   const [confirmReport, setConfirmReport] = useState<string | null>(null);
@@ -444,8 +445,13 @@ function MoreView({ actorId, data, role, canManage, canManageProgram, canCreateP
   };
   const createTeam = async (e: FormEvent) => {
     e.preventDefault(); setFeedback(""); setFeedbackError(false);
-    if (await runSafely(() => request({ method: "POST", path: `${base(data.team.id)}/teams`, body: { name: newTeam }, refreshContext: true }))) {
-      setNewTeam(""); setFeedback("Team created. Initial authority still follows the league approval process.");
+    let issuedCode = "";
+    if (await runSafely(async () => {
+      const result = await request({ method: "POST", path: `${base(data.team.id)}/teams`, body: { name: newTeam }, refreshContext: true });
+      if (result && typeof result === "object" && "teamCode" in result && typeof result.teamCode === "string") issuedCode = result.teamCode;
+      return result;
+    })) {
+      setNewTeam(""); setNewTeamCode(issuedCode); setFeedback("Team created. Initial authority still follows the league approval process.");
     }
   };
   const createPayment = async (e: FormEvent) => {
@@ -541,6 +547,15 @@ function MoreView({ actorId, data, role, canManage, canManageProgram, canCreateP
         <Field label="Create a team"><input className="staff-input" maxLength={120} value={newTeam} onChange={e => setNewTeam(e.target.value)} placeholder="Team name" required /></Field>
         <p className="staff-muted">New team authority remains subject to the league’s initial approval process.</p>
         <button className="staff-btn-primary" type="submit" disabled={pending || !newTeam.trim()}>Create team</button>
+        {newTeamCode && <div className="staff-card" style={{ marginTop: 12 }}>
+          <strong>Permanent six-character team code</strong>
+          <code style={{ display: "block", marginTop: 8, fontSize: 18, letterSpacing: 3 }}>{newTeamCode}</code>
+          <p className="staff-muted">It does not expire. Parents and staff can request access with this code; requests still need approval.</p>
+          <button className="staff-btn" type="button" onClick={() => {
+            if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(newTeamCode);
+            else window.prompt("Copy this code to share it:", newTeamCode);
+          }}>Copy code</button>
+        </div>}
       </form>
     </section>}
     {data.capabilities.manageStaff && <section className="staff-card staff-span-6">

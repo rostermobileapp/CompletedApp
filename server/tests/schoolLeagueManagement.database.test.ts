@@ -59,7 +59,7 @@ test("school league owner manages real teams and invitations without acquiring a
       assert.equal(response.status, 200); program = await response.json() as any;
       assert.notEqual(program.id, school.id);
       team = await service.team(a.league, leagueId, { programId: program.id, name: "New School Varsity" });
-      assert.match(team.teamCode, /^[0-9A-F]{16}$/);
+      assert.match(team.teamCode, /^[A-HJ-NP-Z2-9]{6}$/);
       const record = (await pool.query("SELECT * FROM hs_onboarding.teams WHERE id=$1", [team.id])).rows[0];
       assert.equal(record.code_digest, parentDigest(team.teamCode));assert.notEqual(record.code_digest, team.teamCode);
       const canonical = (await pool.query("SELECT * FROM public.teams WHERE id=$1", [team.id])).rows[0];
@@ -163,6 +163,21 @@ test("school league owner manages real teams and invitations without acquiring a
       await pool.query("UPDATE public.leagues SET commissioner_id=$2 WHERE id=$1", [leagueId, a.outsider.authId]);
       await reject(intake.lookup(a.assistant, revokedInvite.invitation, 0), "INVALID_INVITATION");
       await pool.query("UPDATE public.leagues SET commissioner_id=$2 WHERE id=$1", [leagueId, a.league.authId]);
+    });
+    await t.test("permanent team code accepts coach requests without expiry or automatic membership", async () => {
+      const intake = new HighSchoolOnboarding(pool, new HighSchoolParentSecurity(pool));
+      await pool.query(`INSERT INTO hs_onboarding.contexts(auth_id,hockey_type,journey)
+        VALUES($1,'high_school_youth',$2) ON CONFLICT(auth_id) DO UPDATE SET journey=excluded.journey`,
+        [a.revoked.authId,{staffRole:"assistant_coach"}]);
+      const state = await intake.state(a.revoked);
+      assert.equal((await pool.query("SELECT code_digest FROM hs_onboarding.teams WHERE id=$1",[team.id])).rows[0].code_digest,
+        parentDigest(team.teamCode));
+      await intake.lookup(a.revoked, team.teamCode.toLowerCase(), state.revision);
+      const request = (await pool.query(`SELECT status,role FROM hs_onboarding.staff_requests
+        WHERE auth_id=$1 AND team_id=$2 ORDER BY created_at DESC LIMIT 1`,[a.revoked.authId,team.id])).rows[0];
+      assert.deepEqual(request,{status:"pending",role:"assistant_coach"});
+      assert.equal((await pool.query("SELECT 1 FROM public.team_memberships WHERE user_id=$1 AND team_id=$2 AND role='assistant_coach' AND status='approved'",
+        [a.revoked.authId,team.id])).rows.length,0);
     });
     await t.test("parent invitation stages children without granting consent or roster access", async () => {
       const before = (await pool.query("SELECT count(*)::int AS n FROM hs_onboarding.children")).rows[0].n;

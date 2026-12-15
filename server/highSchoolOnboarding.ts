@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { hsChoosePath, hsSaveDraft, hsTeamEntry, HS_CONSENT_VERSION, HS_MAX_FAMILY_PLAYERS } from "../shared/highSchoolOnboarding";
+import { hsChoosePath, hsSaveDraft, hsTeamEntry, HS_CONSENT_VERSION, HS_MAX_FAMILY_PLAYERS, HS_STAFF_ROLES } from "../shared/highSchoolOnboarding";
 import { HighSchoolParentSecurity, ParentSecurityError, parentDigest, type ParentActor, type ParentSql, type ParentTransaction } from "./highSchoolParentSecurity";
 import { requireProductionOnboardingTester } from "./productionOnboardingTests";
 import { independentChildSetupInstalled, saveIndependentChildProfiles } from "./highSchoolFamilyProfiles";
@@ -220,7 +220,32 @@ export class HighSchoolOnboarding {
       const flow=(await tx.query(`SELECT * FROM ${this.flowTable} WHERE auth_id=$1 FOR UPDATE`,[actor.authId])).rows[0];
       if(!flow || !["parent","staff"].includes(flow.path)) fail("WRONG_ONBOARDING_PATH",403);
       await this.flowForLookup(flow,actor,revision,grant,tx);
-      const invite=await this.invite(tx,actor,parentDigest(text),flow.path);
+      const inviteDigest=parentDigest(text);
+      const savedInvitation=(await tx.query("SELECT 1 FROM hs_onboarding.invitations WHERE token_digest=$1",[inviteDigest])).rows.length>0;
+      if(flow.path==="staff"&&!savedInvitation){
+        const team=(await tx.query(`SELECT t.id AS team_id,t.program_id,p.name AS program_name,
+          p.status AS program_status FROM hs_onboarding.teams t
+          JOIN hs_onboarding.programs p ON p.id=t.program_id
+          JOIN public.teams canonical ON canonical.id=t.id::text AND canonical.program_id=p.id
+            AND canonical.program_type='high_school'
+          WHERE t.code_digest=$1 AND t.deleted_at IS NULL`,[inviteDigest])).rows[0];
+        const journey=(await tx.query("SELECT journey FROM hs_onboarding.contexts WHERE auth_id=$1",[actor.authId])).rows[0]?.journey??{};
+        const role=journey.staffRole;
+        if(!team||team.program_status!=="approved"||!HS_STAFF_ROLES.includes(role))fail("INVALID_INVITATION",403);
+        const existing=(await tx.query(`SELECT id,status FROM hs_onboarding.staff_requests
+          WHERE auth_id=$1 AND team_id=$2 AND role=$3 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+          [actor.authId,team.team_id,role])).rows[0];
+        if(existing?.status==="approved")fail("STAFF_ALREADY_APPROVED",409);
+        if(existing?.status==="pending")fail("REQUEST_ALREADY_SUBMITTED",409);
+        const id=randomUUID();
+        await tx.query("INSERT INTO hs_onboarding.staff_requests(id,auth_id,program_id,team_id,role) VALUES($1,$2,$3,$4,$5)",
+          [id,actor.authId,team.program_id,team.team_id,role]);
+        await tx.query("UPDATE hs_onboarding.flows SET status='waiting_approval',draft=$2,revision=revision+1 WHERE auth_id=$1",
+          [actor.authId,{role,programId:team.program_id,teamId:team.team_id,requestId:id}]);
+        await this.event(tx,actor,"team_code_matched_staff_request",id);
+        return {matched:true};
+      }
+      const invite=await this.invite(tx,actor,inviteDigest,flow.path);
       if(flow.path==="parent"){
         const owned=(await tx.query("SELECT auth_id FROM hs_onboarding.player_requests WHERE staged_id=ANY($1::uuid[])",[invite.staged_ids])).rows;
         if(owned.some(p=>p.auth_id!==actor.authId)) fail("PLAYER_ALREADY_CLAIMED",409);

@@ -49,6 +49,7 @@ export function registerSchoolLeagueManagement(app: Express, service: SchoolLeag
     app.post(`${base}/${kind}s/:id/delete`,handle((r,a)=>service.deleteProgramOrTeam(a,r.params.leagueId,kind,r.params.id,r.body)));
   }
   app.post(`${base}/teams`, handle((r, a) => service.team(a, r.params.leagueId, r.body)));
+  app.post(`${base}/teams/:id/invite-code`, handle((r, a) => service.rotateTeamCode(a, r.params.leagueId, r.params.id)));
   app.post(`${base}/invitations`, handle((r, a) => service.invitation(a, r.params.leagueId, r.body)));
   app.post(`${base}/staff/:id/decision`, handle((r, a) => service.staffDecision(a, r.params.leagueId, r.params.id, r.body)));
   app.post(`${base}/parents/:id/decision`, handle((r, a) => service.parentDecision(a, r.params.leagueId, r.params.id, r.body)));

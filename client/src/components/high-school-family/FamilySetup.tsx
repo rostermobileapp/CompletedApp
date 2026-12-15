@@ -391,7 +391,7 @@ export function FamilySetup({
         return;
       }
       await runMutation("join", "join", { revision: state.revision, teamCode: code },
-        "Join request submitted. Team staff must approve access; no child account or device was activated.");
+        "Player request submitted. A coach must approve access; no child account or device was activated.");
     } else {
       const token = invitationToken.trim();
       if (!INVITATION_TOKEN.test(token)) {
@@ -399,7 +399,7 @@ export function FamilySetup({
         return;
       }
       await runMutation("join", "join", { revision: state.revision, invitation: token },
-        "Join request submitted. Team staff must approve access; no child account or device was activated.");
+        "Player request submitted. A coach must approve access; no child account or device was activated.");
     }
   };
 
@@ -671,13 +671,13 @@ export function FamilySetup({
       <div className="family-panel" style={{ marginTop: 18 }}>
         <div className="family-kicker">Connect to a team</div>
         <h2 style={{ marginTop: 7 }}>Use an invitation or team code</h2>
-        <p className="hsy-note">Invitations match saved player details. A team code sends a request for staff review.</p>
+        <p className="hsy-note">Private invitations match saved player details. The permanent team code sends a request that a coach must approve.</p>
         <div className="hsy-inline-choice" style={{ marginTop: 13 }} role="group" aria-label="Join method">
           <button type="button" className={joinMode === "code" ? "active" : ""} aria-pressed={joinMode === "code"} onClick={() => setJoinMode("code")}>Team code</button>
           <button type="button" className={joinMode === "invitation" ? "active" : ""} aria-pressed={joinMode === "invitation"} onClick={() => setJoinMode("invitation")}>Invitation</button>
         </div>
         {joinMode === "code" ? <label className="family-field-label" style={{ marginTop: 13 }}>Team code
-          <input className="hsy-field" value={teamCode} maxLength={80} autoComplete="off" disabled={busy !== ""} placeholder="Enter the code from your team" onChange={event => setTeamCode(event.target.value)} />
+          <input className="hsy-field" value={teamCode} maxLength={80} autoComplete="off" disabled={busy !== ""} placeholder="Enter the 6-character team code" onChange={event => setTeamCode(event.target.value)} />
         </label> : <>
           <label className="family-field-label" style={{ marginTop: 13 }}>Bare invitation token
             <input className="hsy-field" value={invitationToken} maxLength={128} autoComplete="off" spellCheck={false} disabled={busy !== ""} placeholder="Paste the token, not the invitation URL" onChange={event => setInvitationToken(event.target.value.trim())} />

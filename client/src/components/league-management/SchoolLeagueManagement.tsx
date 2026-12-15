@@ -45,7 +45,7 @@ export default function SchoolLeagueManagement({ leagueId }: { leagueId: string 
   const [role, setRole] = useState("head_coach");
   const [players, setPlayers] = useState([{ firstName: "", lastName: "", gradYear: String(new Date().getFullYear() + 4), position: "F", jerseyNumber: "" }]);
   const [oneTime, setOneTime] = useState<SchoolLeagueActionResult | null>(null);
-  const [teamInviteCode, setTeamInviteCode] = useState("");
+  const [teamInvite, setTeamInvite] = useState<{ id: string; code: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [scheduleTeamId, setScheduleTeamId] = useState("");
   const [scheduleFormat, setScheduleFormat] = useState<"csv" | "ical">("csv");
@@ -219,12 +219,14 @@ export default function SchoolLeagueManagement({ leagueId }: { leagueId: string 
         isPending={action.isPending}
         runAction={runAction}
         onReloadSchool={reloadSchool}
-        teamInviteCode={teamInviteCode}
-        onTeamCreated={result => setTeamInviteCode(result.teamCode || "")}
+        teamInvite={teamInvite}
+        onTeamCreated={result => {
+          if (result.id && result.teamCode) setTeamInvite({ id: result.id, code: result.teamCode });
+        }}
       />}
       {pane === "people" && <section className="mt-6 grid gap-5 lg:grid-cols-[.9fr_1.1fr]">
         <section className={cardClass}>
-          <SectionTitle eyebrow="Invite people" title="Create an invitation" detail="Invitations are delivered manually. Copy the one-time invitation and share it with the recipient; no email is sent." />
+          <SectionTitle eyebrow="Invite people" title="Create an invitation" detail="Personal invitations are email-bound and expire after seven days. Each team also has a reusable code in Overview that does not expire." />
           {!workspace.teams.length ? <div className="mt-5 rounded-lg border border-dashed border-border p-5 text-center"><p className="font-medium">Create a program and team first</p><button className={`${secondaryButton} mt-3`} onClick={() => changePane("overview")}>Go to organization setup</button></div> : <form className="mt-5 space-y-4" onSubmit={event => {
             event.preventDefault();
             if (!workspace.teams.some(team => team.id === inviteTeamId)) return;

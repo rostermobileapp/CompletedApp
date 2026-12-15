@@ -6,6 +6,7 @@ import {
   HS_SETUP_CODE_PATTERN, hsHockeyType, hsJourneyInput, hsLeagueDraftInput, validateHsLeagueDraft,
 } from "../../shared/highSchoolYouthOnboarding";
 import { HighSchoolYouthOnboarding } from "../highSchoolYouthOnboarding";
+import { HighSchoolOnboarding } from "../highSchoolOnboarding";
 import { HighSchoolChildDevices, generateChildSetupCode } from "../highSchoolChildDevices";
 import { parentDigest, type ParentSql } from "../highSchoolParentSecurity";
 import { requestChildSession } from "../../client/src/lib/highSchoolChildSession";
@@ -153,6 +154,27 @@ test("staff progress cannot reference an inaccessible school or a different scho
   const service = new HighSchoolYouthOnboarding(db, approvedParent, {} as any);
   await assert.rejects(service.journey(actor, { revision: 0, screen: "staff_team", programId: id(88) }), (e: any) => e.code === "UNKNOWN_SCHOOL");
   await assert.rejects(service.journey(actor, { revision: 0, screen: "staff_team", teamId: id(89) }), (e: any) => e.code === "WRONG_SCHOOL_TEAM");
+});
+test("permanent team codes submit staff requests without approving access", async () => {
+  const team = { team_id: id(9), program_id: id(10), program_name: "Example Hockey", program_status: "approved" };
+  const { db, calls } = fakePool(sql => {
+    if (sql.includes("FROM auth.sessions")) return [{}];
+    if (sql.includes("FROM hs_onboarding.flows") && sql.includes("FOR UPDATE")) {
+      return [{ path: "staff", revision: 0, status: "draft", draft: {} }];
+    }
+    if (sql.includes("FROM hs_onboarding.invitations")) return [];
+    if (sql.includes("FROM hs_onboarding.teams t") && sql.includes("canonical.program_type")) return [team];
+    if (sql.includes("SELECT journey FROM hs_onboarding.contexts")) return [{ journey: { staffRole: "assistant_coach" } }];
+    if (sql.includes("FROM hs_onboarding.staff_requests") && sql.includes("ORDER BY created_at")) return [];
+    return [];
+  });
+  const service = new HighSchoolOnboarding(db, approvedParent);
+  const result = await service.lookup(actor, "a2b3c4", 0);
+  assert.deepEqual(result, { matched: true });
+  assert.ok(calls.some(sql => sql.includes("INSERT INTO hs_onboarding.staff_requests")));
+  assert.ok(calls.some(sql => sql.includes("SET status='waiting_approval'")));
+  assert.equal(calls.some(sql => sql.includes("INSERT INTO public.team_memberships")), false);
+  assert.equal(calls.includes("COMMIT"), true);
 });
 test("parent and league-admin journeys cannot acquire staff fields", async () => {
   for (const path of ["parent", "league_admin"]) {
