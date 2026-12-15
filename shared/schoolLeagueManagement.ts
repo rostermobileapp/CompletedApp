@@ -34,10 +34,13 @@ export interface SchoolStructureDeletionPreview {
 export const schoolProgramInput = z.object({ name, schoolId: z.string().uuid() }).strict();
 export const schoolProgramUpdateInput = schoolProgramInput;
 export const schoolTeamInput = z.object({ programId: z.string().uuid(), name }).strict();
-const invitationBase = { teamId: z.string().uuid(), email: z.string().trim().email().transform(value => value.toLowerCase()) };
 export const schoolInvitationInput = z.discriminatedUnion("kind", [
-  z.object({ ...invitationBase, kind: z.literal("staff"), role: z.enum(staffRoles) }).strict(),
-  z.object({ ...invitationBase, kind: z.literal("parent"), players: z.array(z.object({
+  z.object({
+    teamId: z.string().uuid(), kind: z.literal("staff"),
+    email: z.string().trim().email().transform(value => value.toLowerCase()).optional(),
+    role: z.enum(staffRoles).optional(),
+  }).strict(),
+  z.object({ teamId: z.string().uuid(), email: z.string().trim().email().transform(value => value.toLowerCase()), kind: z.literal("parent"), players: z.array(z.object({
     firstName: name, lastName: name, gradYear: z.number().int().min(2000).max(2100),
     position: z.enum(["F", "D", "G"]), jerseyNumber: z.string().regex(/^\d{0,2}$/).default(""),
   }).strict()).min(1).max(2) }).strict(),

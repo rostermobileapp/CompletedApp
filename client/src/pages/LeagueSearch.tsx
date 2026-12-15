@@ -34,7 +34,15 @@ export default function LeagueSearch() {
   const { toast } = useToast();
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
-  const inviteCode = normalizeSchoolInviteCode(committedSearch);
+  const inviteCode = normalizeSchoolInviteCode(search);
+  const submitSearch = () => {
+    const code = normalizeSchoolInviteCode(search);
+    if (code) {
+      navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(code)}`);
+      return;
+    }
+    setCommittedSearch(search.trim());
+  };
 
   const { data: leagues, isLoading, error } = useQuery({
     queryKey: ['/api/leagues', { sport: 'hockey', search: committedSearch }],
@@ -50,7 +58,7 @@ export default function LeagueSearch() {
       }
       return response.json();
     },
-    enabled: committedSearch.trim().length > 0,
+    enabled: committedSearch.trim().length > 0 && !normalizeSchoolInviteCode(committedSearch) && !inviteCode,
   });
 
   const joinLeagueMutation = useMutation({
@@ -113,15 +121,15 @@ export default function LeagueSearch() {
         <div className="flex gap-2 mb-4">
           <input 
             type="text" 
-            placeholder="League name, location, ID, or invite code"
+            placeholder="League name, location, ID, or team code"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') setCommittedSearch(search.trim()); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') submitSearch(); }}
             className="flex-1 bg-input border border-border rounded-lg px-4 py-3 text-foreground"
             data-testid="input-search"
           />
           <button
-            onClick={() => setCommittedSearch(search.trim())}
+            onClick={submitSearch}
             disabled={!search.trim()}
             className="px-5 py-3 bg-primary text-primary-foreground rounded-lg text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
             data-testid="button-find"
@@ -136,10 +144,10 @@ export default function LeagueSearch() {
         {inviteCode && <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="school-invite-code-action">
           <p className="text-sm font-medium">This looks like a High School or Youth team code.</p>
           <button type="button" className="mt-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" onClick={() => navigate(`/high-school/onboarding?inviteCode=${encodeURIComponent(inviteCode)}`)}>
-            Continue with team code
+            Continue with this team code
           </button>
         </div>}
-        {committedSearch.trim().length === 0 ? (
+        {inviteCode ? null : committedSearch.trim().length === 0 ? (
           // No search performed yet - show initial message
           <div className="text-center py-12" data-testid="initial-search-message">
             <Search className="w-16 h-16 text-muted-foreground mx-auto mb-4" />

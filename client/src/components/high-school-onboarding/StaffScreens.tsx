@@ -46,7 +46,7 @@ export function StaffInvitationScreen({ invitation, setInvitation, onBack, onCon
     <section className="hsy-content"><h1>Join with an invitation</h1>
       <p className="hsy-subtitle">High School and Youth teams are invite-only. Ask a coach, athletic director or league admin for the team’s code.</p>
       <Field label="Team code" value={invitation} onChange={setInvitation} placeholder="Enter the 6-character code"/>
-      <div className="hsy-card tint" style={{marginTop:18}}>The shared team code is reusable and does not expire. A personal invitation may be email-bound and expire. Either way, your staff role request still needs approval.</div>
+      <div className="hsy-card tint" style={{marginTop:18}}>The shared team code is reusable and does not expire. Your staff role request still needs approval. Private parent invitations for named players are separate and time-limited.</div>
       {onAddSchool && <button className="hsy-secondary" style={{width:"100%",marginTop:20}} onClick={onAddSchool}>Set up a new school</button>}
     </section>
   </ScreenFrame>;

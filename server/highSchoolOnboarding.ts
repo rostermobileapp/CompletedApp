@@ -195,8 +195,10 @@ export class HighSchoolOnboarding {
   private async invite(tx: Pick<ParentSql,"query">, actor: OnboardingActor, digest: string, kind?: string) {
     const row=(await tx.query(`SELECT i.*,t.program_id,p.status AS program_status FROM hs_onboarding.invitations i
       JOIN hs_onboarding.teams t ON t.id=i.team_id JOIN hs_onboarding.programs p ON p.id=t.program_id
-      WHERE token_digest=$1 AND expires_at>now()`,[digest])).rows[0];
-    if(!row || row.program_status!=="approved" || row.recipient_email.toLowerCase()!==actor.email.toLowerCase() || (kind && row.kind!==kind)) fail("INVALID_INVITATION",403);
+      WHERE token_digest=$1 AND (kind='staff' OR expires_at>now())`,[digest])).rows[0];
+    if(!row || row.program_status!=="approved"
+      || (row.kind==="parent" && row.recipient_email.toLowerCase()!==actor.email.toLowerCase())
+      || (kind && row.kind!==kind)) fail("INVALID_INVITATION",403);
     // Recheck creator authority at use time, so revocation invalidates links.
     const canonical = this.liveFamily || this.staffDecisions && await this.staffDecisions.installed();
     const creator= canonical ? await tx.query(`SELECT 1 FROM public.team_memberships m JOIN public.teams t ON t.id=m.team_id

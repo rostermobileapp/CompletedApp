@@ -176,6 +176,28 @@ test("permanent team codes submit staff requests without approving access", asyn
   assert.equal(calls.some(sql => sql.includes("INSERT INTO public.team_memberships")), false);
   assert.equal(calls.includes("COMMIT"), true);
 });
+test("legacy six-character staff codes bypass old email and expiry limits", async () => {
+  const legacy = {
+    kind: "staff", recipient_email: "previous-recipient@example.com", staff_role: "assistant_coach",
+    team_id: id(9), program_id: id(10), program_status: "approved", created_by: id(11), staged_ids: [],
+  };
+  const { db, calls } = fakePool(sql => {
+    if (sql.includes("FROM auth.sessions")) return [{}];
+    if (sql.includes("FROM hs_onboarding.flows") && sql.includes("FOR UPDATE")) {
+      return [{ path: "staff", revision: 0, status: "draft", draft: {} }];
+    }
+    if (sql.includes("SELECT 1 FROM hs_onboarding.invitations")) return [{}];
+    if (sql.includes("SELECT i.*") && sql.includes("FROM hs_onboarding.invitations")) return [legacy];
+    if (sql.includes("SELECT 1 FROM hs_onboarding.staff_requests") && sql.includes("status='approved'")) return [{}];
+    if (sql.includes("FROM hs_onboarding.staff_requests") && sql.includes("ORDER BY created_at")) return [];
+    return [];
+  });
+  const service = new HighSchoolOnboarding(db, approvedParent);
+  assert.deepEqual(await service.lookup(actor, "a2b3c4", 0), { matched: true });
+  assert.ok(calls.some(sql => sql.includes("(kind='staff' OR expires_at>now())")));
+  assert.ok(calls.some(sql => sql.includes("INSERT INTO hs_onboarding.staff_requests")));
+  assert.equal(calls.some(sql => sql.includes("INSERT INTO public.team_memberships")), false);
+});
 test("parent and league-admin journeys cannot acquire staff fields", async () => {
   for (const path of ["parent", "league_admin"]) {
     const { db } = fakePool(sql => sql.includes("FROM auth.sessions") ? [{}] :

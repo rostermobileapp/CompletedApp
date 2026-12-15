@@ -42,7 +42,6 @@ export default function SchoolLeagueManagement({ leagueId }: { leagueId: string 
   const [inviteTeamId, setInviteTeamId] = useState("");
   const [inviteKind, setInviteKind] = useState<"staff" | "parent">("staff");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState("head_coach");
   const [players, setPlayers] = useState([{ firstName: "", lastName: "", gradYear: String(new Date().getFullYear() + 4), position: "F", jerseyNumber: "" }]);
   const [oneTime, setOneTime] = useState<SchoolLeagueActionResult | null>(null);
   const [teamInvite, setTeamInvite] = useState<{ id: string; code: string } | null>(null);
@@ -207,10 +206,12 @@ export default function SchoolLeagueManagement({ leagueId }: { leagueId: string 
         </button>)}
       </nav>
       {oneTime && (oneTime.invitation || oneTime.teamCode) && <section className="mt-5 rounded-lg border border-border bg-muted p-4">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{oneTime.teamCode ? "Team invite code (shown once)" : inviteKind === "staff" ? "Six-character staff invitation code (shown once)" : "Parent invitation token (shown once)"}</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{oneTime.teamCode ? "Permanent six-character team code (shown once)" : "Parent invitation token (shown once)"}</p>
         <code className="mt-2 block break-all rounded-md bg-background p-3 font-mono text-sm">{oneTime.invitation || oneTime.teamCode}</code>
         {oneTime.recipientEmail && <p className="mt-2 text-xs text-muted-foreground">For {oneTime.recipientEmail}{oneTime.expiresAt ? ` · expires ${formatDate(oneTime.expiresAt)}` : ""}</p>}
-        <p className="mt-2 text-sm text-muted-foreground">{inviteKind === "staff" ? "Share this code with the invited person. They can enter it from Find a League or Find a Team. It is still limited to the invited email and expires after 7 days." : "Share this parent invitation token with the invited person. It remains limited to the invited email and expires after 7 days."} Team invite codes and child-device setup codes are separate.</p>
+        <p className="mt-2 text-sm text-muted-foreground">{oneTime.teamCode
+          ? "This code does not expire and works for staff or parent/player requests from Find a League or Find a Team. Requests still need approval. Generating a replacement disables the previous team code."
+          : "Share this parent invitation token with the invited person. It remains limited to the invited email and expires after 7 days. Child-device setup codes are separate."}</p>
         <button className={`${secondaryButton} mt-3`} onClick={() => void copyInvitation()}>{copied ? "Copied" : "Copy code"}</button>
       </section>}
 
@@ -226,19 +227,24 @@ export default function SchoolLeagueManagement({ leagueId }: { leagueId: string 
       />}
       {pane === "people" && <section className="mt-6 grid gap-5 lg:grid-cols-[.9fr_1.1fr]">
         <section className={cardClass}>
-          <SectionTitle eyebrow="Invite people" title="Create an invitation" detail="Personal invitations are email-bound and expire after seven days. Each team also has a reusable code in Overview that does not expire." />
+          <SectionTitle eyebrow="Invite people" title="Create an invitation" detail="Create a permanent team code for staff and player/parent requests, or send an email-bound parent invitation for named players." />
           {!workspace.teams.length ? <div className="mt-5 rounded-lg border border-dashed border-border p-5 text-center"><p className="font-medium">Create a program and team first</p><button className={`${secondaryButton} mt-3`} onClick={() => changePane("overview")}>Go to organization setup</button></div> : <form className="mt-5 space-y-4" onSubmit={event => {
             event.preventDefault();
             if (!workspace.teams.some(team => team.id === inviteTeamId)) return;
             const body = inviteKind === "staff"
-              ? { kind: "staff", teamId: inviteTeamId, email: email.trim(), role }
+              ? { kind: "staff", teamId: inviteTeamId }
               : { kind: "parent", teamId: inviteTeamId, email: email.trim(), players: players.map(player => ({ firstName: player.firstName.trim(), lastName: player.lastName.trim(), gradYear: Number(player.gradYear), position: player.position, jerseyNumber: player.jerseyNumber })) };
-            void runAction("/invitations", body, "Invitation created. Share it manually with the recipient.", result => { setOneTime(result); setEmail(""); setPlayers([{ firstName: "", lastName: "", gradYear: String(new Date().getFullYear() + 4), position: "F", jerseyNumber: "" }]); });
+            void runAction("/invitations", body, inviteKind === "staff" ? "Permanent team code generated. The previous code is no longer valid." : "Parent invitation created. Share it manually with the recipient.", result => {
+              setOneTime(result);
+              setEmail("");
+              setPlayers([{ firstName: "", lastName: "", gradYear: String(new Date().getFullYear() + 4), position: "F", jerseyNumber: "" }]);
+            });
           }}>
             <Field label="Team"><select className={inputClass} value={inviteTeamId} onChange={event => setInviteTeamId(event.target.value)} required><option value="">Select a team</option>{workspace.teams.map(team => { const program = workspace.programs.find(item => item.id === team.programId); const school = workspace.schools.find(item => item.id === program?.schoolId); return <option key={team.id} value={team.id}>{school ? `${school.name} / ` : "Unlinked school / "}{program?.name || "Program"} / {team.name}</option>; })}</select></Field>
             <Field label="Invite type"><select className={inputClass} value={inviteKind} onChange={event => setInviteKind(event.target.value as "staff" | "parent")}><option value="staff">Staff member</option><option value="parent">Parent and player(s)</option></select></Field>
-            <Field label="Recipient email"><input className={inputClass} type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required placeholder="name@example.com" /></Field>
-            {inviteKind === "staff" ? <Field label="Role"><select className={inputClass} value={role} onChange={event => setRole(event.target.value)}>{Object.entries(roles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field> : <div className="space-y-3">
+            {inviteKind === "staff" ? <p className="rounded-lg border border-border bg-muted p-3 text-sm text-muted-foreground">This creates or replaces the team’s shared code. It does not expire, and entering it only submits a request for approval.</p> : <>
+              <Field label="Recipient email"><input className={inputClass} type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required placeholder="name@example.com" /></Field>
+              <div className="space-y-3">
               <div className="flex items-center justify-between"><span className="text-sm font-semibold">Players (up to 2)</span>{players.length < 2 && <button type="button" className="text-sm font-medium text-primary underline underline-offset-4" onClick={() => setPlayers([...players, { firstName: "", lastName: "", gradYear: String(new Date().getFullYear() + 4), position: "F", jerseyNumber: "" }])}>Add another player</button>}</div>
               {players.map((player, index) => <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-3" key={index}>
                 <Field label="First name"><input className={inputClass} required maxLength={100} value={player.firstName} onChange={event => setPlayers(players.map((p, i) => i === index ? { ...p, firstName: event.target.value } : p))} /></Field>
@@ -248,8 +254,9 @@ export default function SchoolLeagueManagement({ leagueId }: { leagueId: string 
                 <Field label="Jersey #"><input className={inputClass} inputMode="numeric" pattern="\\d{0,2}" maxLength={2} value={player.jerseyNumber} onChange={event => setPlayers(players.map((p, i) => i === index ? { ...p, jerseyNumber: event.target.value.replace(/\D/g, "").slice(0, 2) } : p))} /></Field>
                 {players.length > 1 && <button type="button" className="self-end pb-2 text-sm font-medium text-destructive" onClick={() => setPlayers(players.filter((_, i) => i !== index))}>Remove player</button>}
               </div>)}
-            </div>}
-            <button className={primaryButton} disabled={action.isPending || !inviteTeamId}>Create manual invitation</button>
+              </div>
+            </>}
+            <button className={primaryButton} disabled={action.isPending || !inviteTeamId}>{inviteKind === "staff" ? "Generate or replace team code" : "Create manual invitation"}</button>
           </form>}
         </section>
 

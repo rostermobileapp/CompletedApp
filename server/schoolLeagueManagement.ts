@@ -202,6 +202,7 @@ export class SchoolLeagueManagement extends StaffBase {
       await this.target(db, leagueId, teamId);
       await db.query("SELECT id FROM hs_onboarding.teams WHERE id=$1 FOR UPDATE", [teamId]);
       const { code, digest: codeDigest } = await createSchoolTeamInviteCode(db);
+      await db.query("DELETE FROM hs_onboarding.invitations WHERE team_id=$1 AND kind='staff'", [teamId]);
       await db.query("UPDATE hs_onboarding.teams SET code_digest=$2 WHERE id=$1", [teamId, codeDigest]);
       return { saved: true, id: teamId, teamCode: code };
     });
@@ -211,8 +212,14 @@ export class SchoolLeagueManagement extends StaffBase {
     return this.transaction(async db => {
       await this.owner(db, actor, leagueId);
       await this.target(db, leagueId, data.teamId);
+      if (data.kind === "staff") {
+        const { code, digest: codeDigest } = await createSchoolTeamInviteCode(db);
+        await db.query("DELETE FROM hs_onboarding.invitations WHERE team_id=$1 AND kind='staff'", [data.teamId]);
+        await db.query("UPDATE hs_onboarding.teams SET code_digest=$2 WHERE id=$1", [data.teamId, codeDigest]);
+        return { saved: true, id: data.teamId, teamCode: code };
+      }
       const staged: string[] = [];
-      if (data.kind === "parent") for (const player of data.players) {
+      for (const player of data.players) {
         const source = digest(JSON.stringify([player.firstName.toLowerCase(), player.lastName.toLowerCase(), player.gradYear]));
         const [saved] = (await db.query(`INSERT INTO hs_onboarding.staged_players(id,team_id,source_key,first_name,last_name,grad_year,position,jersey_number)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(team_id,source_key)
@@ -223,13 +230,10 @@ export class SchoolLeagueManagement extends StaffBase {
       const expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
       let invitation = "";
       for (let attempt = 0; attempt < 10 && !invitation; attempt++) {
-        const candidate = data.kind === "staff"
-          ? (await createSchoolTeamInviteCode(db)).code
-          : randomBytes(32).toString("base64url");
+        const candidate = randomBytes(32).toString("base64url");
         const inserted = await db.query(`INSERT INTO hs_onboarding.invitations(token_digest,team_id,kind,recipient_email,staff_role,staged_ids,created_by,expires_at)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(token_digest) DO NOTHING RETURNING token_digest`,
-        [digest(candidate), data.teamId, data.kind, data.email,
-          data.kind === "staff" ? data.role : null, staged, actor.authId, expiresAt]);
+        [digest(candidate), data.teamId, data.kind, data.email, null, staged, actor.authId, expiresAt]);
         if (inserted.rows.length) invitation = candidate;
       }
       if (!invitation) throw new OnboardingError("INVITATION_CODE_GENERATION_FAILED", 503);
